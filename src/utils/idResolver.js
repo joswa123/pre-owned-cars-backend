@@ -144,6 +144,109 @@ const resolveBrandId = async (input, transaction = null) => {
 };
 
 /**
+ * Extract generation bracket tag like "[2023-2024]" from a model name if present.
+ */
+const extractGenTag = (modelName) => {
+  if (!modelName || typeof modelName !== 'string') return null;
+  const match = modelName.match(/\[[^\]]+\]/);
+  return match ? match[0].trim() : null;
+};
+
+/**
+ * Find or safely upsert a Variant under targetModelId without clobbering
+ * an existing variant's distinct external_id across model generations.
+ */
+const upsertVariantFromExternal = async (extVar, targetModelId, modelNameForSuffix = null, transaction = null) => {
+  if (!extVar || !extVar.version_id || !targetModelId) return null;
+
+  const versionId = parseInt(extVar.version_id, 10);
+  if (isNaN(versionId)) return null;
+
+  // 1. Direct match by external_id (prefer current model, then any model)
+  let existingByExt = await Variant.findOne({
+    where: { external_id: versionId, model_id: targetModelId },
+    transaction,
+  });
+  if (!existingByExt) {
+    existingByExt = await Variant.findOne({
+      where: { external_id: versionId },
+      transaction,
+    });
+  }
+  if (existingByExt) return existingByExt;
+
+  const rawName = (extVar.version_name || `Variant ${versionId}`).trim();
+  const versionName = rawName.slice(0, 100);
+  const fuelType = normalizeFuelType(extVar.fuel_type);
+  const transmission = normalizeTransmission(extVar.transmission);
+
+  // 2. Check by (model_id, lowercase name)
+  const existingByName = await Variant.findOne({
+    where: {
+      model_id: targetModelId,
+      [Op.and]: [sequelize.where(fn('LOWER', col('name')), versionName.toLowerCase())],
+    },
+    transaction,
+  });
+
+  if (existingByName) {
+    // Only claim this row if it doesn't already belong to a different external_id
+    if (!existingByName.external_id || existingByName.external_id === versionId) {
+      const updates = {};
+      if (existingByName.external_id !== versionId) updates.external_id = versionId;
+      if (fuelType && !existingByName.fuel_type) updates.fuel_type = fuelType;
+      if (transmission && !existingByName.transmission) updates.transmission = transmission;
+      if (Object.keys(updates).length > 0) {
+        await existingByName.update(updates, { transaction });
+      }
+      return existingByName;
+    }
+
+    // Name collides with another generation's variant (e.g. Creta [2020-2023] 10109 vs [2023-2024] 11723)
+    const genTag = extractGenTag(modelNameForSuffix || extVar.model_name);
+    const suffix = genTag ? ` ${genTag}` : ` (${versionId})`;
+    let candidateName = `${rawName.slice(0, 100 - suffix.length)}${suffix}`.trim();
+
+    let existingDisambiguated = await Variant.findOne({
+      where: {
+        model_id: targetModelId,
+        [Op.and]: [sequelize.where(fn('LOWER', col('name')), candidateName.toLowerCase())],
+      },
+      transaction,
+    });
+
+    if (existingDisambiguated) {
+      if (!existingDisambiguated.external_id || existingDisambiguated.external_id === versionId) {
+        if (existingDisambiguated.external_id !== versionId) {
+          await existingDisambiguated.update({ external_id: versionId }, { transaction });
+        }
+        return existingDisambiguated;
+      }
+      const idSuffix = ` (${versionId})`;
+      candidateName = `${rawName.slice(0, 100 - idSuffix.length)}${idSuffix}`.trim();
+    }
+
+    return await Variant.create({
+      model_id: targetModelId,
+      name: candidateName,
+      external_id: versionId,
+      fuel_type: fuelType,
+      transmission: transmission,
+      is_active: true,
+    }, { transaction });
+  }
+
+  return await Variant.create({
+    model_id: targetModelId,
+    name: versionName,
+    external_id: versionId,
+    fuel_type: fuelType,
+    transmission: transmission,
+    is_active: true,
+  }, { transaction });
+};
+
+/**
  * Resolve model_id from UUID, external integer ID, or name string
  */
 const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transaction = null) => {
@@ -177,6 +280,7 @@ const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transacti
       if (detailRes && detailRes.data && detailRes.data.model_id) {
         const extModel = detailRes.data;
         const makeId = parseInt(extModel.make_id, 10);
+        const rawModelName = (extModel.model_name || extModel.root_name || `Model ${numericId}`).trim();
         const modelName = (extModel.root_name || extModel.model_name || `Model ${numericId}`).trim();
 
         // Ensure brand exists
@@ -193,6 +297,7 @@ const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transacti
             where: {
               brandId: targetBrandId,
               [Op.or]: [
+                sequelize.where(fn('LOWER', col('name')), rawModelName.toLowerCase()),
                 sequelize.where(fn('LOWER', col('name')), modelName.toLowerCase()),
                 { external_id: numericId },
               ],
@@ -201,16 +306,28 @@ const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transacti
           });
 
           if (model) {
-            const updates = {};
-            if (model.external_id !== numericId) updates.external_id = numericId;
-            if (extModel.image_url && !model.image_url) updates.image_url = extModel.image_url;
-            if (Object.keys(updates).length > 0) {
-              await model.update(updates, { transaction });
+            if (model.external_id && model.external_id !== numericId && rawModelName.toLowerCase() !== model.name.toLowerCase()) {
+              // Root name already maps to another generation's external_id; create generation-specific model
+              model = await Model.create({
+                brandId: targetBrandId,
+                name: rawModelName.slice(0, 100),
+                external_id: numericId,
+                image_url: extModel.image_url || null,
+                body_type: bodyType || 'SUV',
+                is_active: true,
+              }, { transaction });
+            } else {
+              const updates = {};
+              if (!model.external_id) updates.external_id = numericId;
+              if (extModel.image_url && !model.image_url) updates.image_url = extModel.image_url;
+              if (Object.keys(updates).length > 0) {
+                await model.update(updates, { transaction });
+              }
             }
           } else {
             model = await Model.create({
               brandId: targetBrandId,
-              name: modelName,
+              name: modelName.slice(0, 100),
               external_id: numericId,
               image_url: extModel.image_url || null,
               body_type: bodyType || 'SUV',
@@ -221,37 +338,7 @@ const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transacti
           // Also populate/update its variants if returned
           const variants = extModel.variants || [];
           for (const extVar of variants) {
-            if (!extVar || !extVar.version_id) continue;
-            const versionId = parseInt(extVar.version_id, 10);
-            const versionName = (extVar.version_name || `Variant ${versionId}`).trim();
-            const fuelType = normalizeFuelType(extVar.fuel_type);
-            const transmission = normalizeTransmission(extVar.transmission);
-
-            let v = await Variant.findOne({
-              where: {
-                model_id: model.id,
-                [Op.or]: [
-                  sequelize.where(fn('LOWER', col('name')), versionName.toLowerCase()),
-                  { external_id: versionId },
-                ],
-              },
-              transaction,
-            });
-
-            if (v) {
-              if (v.external_id !== versionId) {
-                await v.update({ external_id: versionId }, { transaction });
-              }
-            } else {
-              await Variant.create({
-                model_id: model.id,
-                name: versionName,
-                external_id: versionId,
-                fuel_type: fuelType,
-                transmission: transmission,
-                is_active: true,
-              }, { transaction });
-            }
+            await upsertVariantFromExternal(extVar, model.id, extModel.model_name, transaction);
           }
 
           if (model) return model.id;
@@ -333,7 +420,7 @@ const resolveVariantId = async (input, modelId = null, variantDefaults = {}, tra
     }
     if (variant) return variant.id;
 
-    // Fallback: On-demand JIT sync if modelId is known
+    // Fallback A: On-demand JIT sync from parentModel.external_id if available
     if (modelId) {
       try {
         const parentModel = await Model.findByPk(modelId, { transaction });
@@ -341,47 +428,44 @@ const resolveVariantId = async (input, modelId = null, variantDefaults = {}, tra
           const detailRes = await fetchExternalJson(`${EXTERNAL_CATALOG_API}/models/${parentModel.external_id}`);
           const variants = detailRes && detailRes.data && detailRes.data.variants ? detailRes.data.variants : [];
           for (const extVar of variants) {
-            if (!extVar || !extVar.version_id) continue;
-            const versionId = parseInt(extVar.version_id, 10);
-            const versionName = (extVar.version_name || `Variant ${versionId}`).trim();
-            const fuelType = normalizeFuelType(extVar.fuel_type);
-            const transmission = normalizeTransmission(extVar.transmission);
-
-            let v = await Variant.findOne({
-              where: {
-                model_id: parentModel.id,
-                [Op.or]: [
-                  sequelize.where(fn('LOWER', col('name')), versionName.toLowerCase()),
-                  { external_id: versionId },
-                ],
-              },
-              transaction,
-            });
-
-            if (v) {
-              if (v.external_id !== versionId) {
-                await v.update({ external_id: versionId }, { transaction });
-              }
-            } else {
-              v = await Variant.create({
-                model_id: parentModel.id,
-                name: versionName,
-                external_id: versionId,
-                fuel_type: fuelType,
-                transmission: transmission,
-                is_active: true,
-              }, { transaction });
-            }
-
-            if (versionId === numericId) {
-              variant = v;
+            const upserted = await upsertVariantFromExternal(
+              extVar,
+              parentModel.id,
+              detailRes.data.model_name,
+              transaction
+            );
+            if (upserted && parseInt(extVar.version_id, 10) === numericId) {
+              variant = upserted;
             }
           }
           if (variant) return variant.id;
         }
       } catch (e) {
-        console.warn(`JIT fetch for variant ${numericId} failed:`, e.message);
+        console.warn(`JIT fetch via model for variant ${numericId} failed:`, e.message);
       }
+    }
+
+    // Fallback B: Direct lookup via /versions/{numericId} (handles cross-generation IDs or models without external_id)
+    try {
+      const versionRes = await fetchExternalJson(`${EXTERNAL_CATALOG_API}/versions/${numericId}`);
+      if (versionRes && versionRes.data && parseInt(versionRes.data.version_id, 10) === numericId) {
+        const extVersion = versionRes.data;
+        let targetModelId = modelId;
+        if (!targetModelId && extVersion.model_id) {
+          targetModelId = await resolveModelId(extVersion.model_id, null, 'SUV', transaction);
+        }
+        if (targetModelId) {
+          variant = await upsertVariantFromExternal(
+            extVersion,
+            targetModelId,
+            extVersion.model_name,
+            transaction
+          );
+          if (variant) return variant.id;
+        }
+      }
+    } catch (e) {
+      console.warn(`JIT fetch via /versions/${numericId} failed:`, e.message);
     }
 
     throw new AppError(`Variant with external ID ${numericId} not found for this model.`, 404);

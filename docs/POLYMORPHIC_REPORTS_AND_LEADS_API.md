@@ -1,24 +1,26 @@
 # Polymorphic API Specification: Reports & Enquiries (Leads)
 
-> **Version:** 1.1.0  
+> **Version:** 1.2.0  
 > **Target Audience:** Frontend Web & Mobile (Flutter/React/Next.js) Engineers, Admin Portal Engineers  
 > **Base URL:** `/api/v1` (with `/api` fallback aliases)  
-> **Auth:** JWT Bearer Token (`Authorization: Bearer <token>`)
+> **Auth:** JWT Bearer Token (`Authorization: Bearer <token>`)  
+> **Dedicated Documentation:** See also [Bike API Documentation](BIKE_API_DOCUMENTATION.md) for full two-wheeler specifications.
 
 ---
 
 ## 1. Overview & Architectural Principles
 
-Both the **Reports** and **Enquiries (Leads)** systems now feature full **polymorphic support** for both regular **Cars** and **Commercial Vehicles**:
+The platform's **Reports**, **Enquiries (Leads)**, **Wishlist**, **Views**, **Requirements**, and **Dealer Showroom** systems feature full **polymorphic support** across all three vehicle verticals: **Cars**, **Commercial Vehicles**, and **Bikes (Two-Wheelers)**:
 
 1. **Polymorphic Fields:**
-   - `target_type`: `'car'` | `'commercial'` (default: `'car'`)
-   - `target_id`: UUID of the Car or Commercial Vehicle
-   - `car_id`: Legacy UUID field retained for backward compatibility
+   - `target_type`: `'car'` | `'commercial'` | `'bike'` (default: `'car'`)
+   - `target_id`: UUID of the Car, Commercial Vehicle, or Bike
+   - `car_id`, `commercial_id`, `bike_id`: Entity-specific aliases accepted for backward compatibility
 2. **Unified & Backward-Compatible Response Contracts:**
-   - **`car` object:** Always present in the response. If the listing is a car, it contains the car data. If the listing is a commercial vehicle, it is `null`.
-   - **`commercial` / `commercialVehicle` object:** Populated with commercial vehicle attributes when `target_type === 'commercial'`.
-   - **`vehicle` object:** A unified metadata object containing common attributes (`id`, `target_type`, `name`, `brand`, `model`, `year`, `price`, `status`, `primary_image`) for simplified UI rendering.
+   - **`car` object:** Populated when `target_type === 'car'`, otherwise `null`.
+   - **`commercial` / `commercialVehicle` object:** Populated with commercial vehicle attributes when `target_type === 'commercial'`, otherwise `null`.
+   - **`bike` object:** Populated with bike attributes when `target_type === 'bike'`, otherwise `null`.
+   - **`vehicle` object:** A unified metadata object containing common attributes (`id`, `target_type`, `name`, `brand`, `model`, `year`, `price`, `status`, `primary_image`) for simplified UI rendering across all screens.
 
 ---
 
@@ -620,27 +622,33 @@ Full paginated, sorted, and filtered commercial vehicle inventory for a specific
 
 | Module | Route / Endpoint | Methods | Auth | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **Reports** | `/api/v1/car-reports` or `/api/v1/reports` | POST | Authenticated | Submit report for Car or Commercial Vehicle |
+| **Reports** | `/api/v1/car-reports` or `/api/v1/reports` | POST | Authenticated | Submit report for Car, Commercial Vehicle, or Bike |
 | **Reports** | `/api/v1/admin/car-reports` or `/api/v1/car-reports` | GET | Admin | Admin list reports with `target_type` & `target_id` filtering |
 | **Reports** | `/api/v1/car-reports/:id` or `/api/v1/reports/:id` | GET | Admin | Get full report details with vehicle & seller |
-| **Leads** | `/api/v1/leads` or `/api/v1/enquiries` | POST | Authenticated / Guest | Submit enquiry for Car or Commercial Vehicle |
-| **Leads** | `/api/v1/leads/summary` | GET | Seller | Aggregated metrics for both Cars and Commercial listings |
+| **Leads** | `/api/v1/leads` or `/api/v1/enquiries` | POST | Authenticated / Guest | Submit enquiry for Car, Commercial Vehicle, or Bike |
+| **Leads** | `/api/v1/leads/summary` | GET | Seller | Aggregated metrics for Cars, Commercial, and Bike listings |
 | **Leads** | `/api/v1/leads/commercial/:carId` | GET | Seller | Vehicle lead timeline for commercial vehicles |
 | **Leads** | `/api/v1/leads/vehicle/:carId` | GET | Seller | Polymorphic vehicle lead timeline |
-| **Leads** | `/api/v1/leads/seller` | GET | Seller | Seller leads inbox for all vehicle types (`?target_type=commercial\|car`) |
+| **Leads** | `/api/v1/leads/seller` | GET | Seller | Seller leads inbox for all vehicle types (`?target_type=car\|commercial\|bike`) |
 | **Views** | `/api/v1/views/commercial/:id` | GET | Seller | Distinct viewers list with masked phone numbers |
 | **Views** | `/api/v1/views/vehicle/:id` | GET | Seller | Polymorphic vehicle views list |
-| **Views** | `/api/v1/views/car/:carId` | GET | Seller | Car views list (with transparent fallback to commercial) |
+| **Views** | `/api/v1/views/car/:carId` | GET | Seller | Car views list (with transparent fallback) |
+| **Views** | `/api/v1/views/bike/:id` | GET | Seller | Distinct bike viewers list |
+| **Views** | `/api/v1/bikes/:id/view` | GET, POST | Optional | Record bike view |
 | **Views** | `/api/v1/commercial/:id/view` | GET, POST | Optional | Record commercial vehicle view |
-| **Dashboard** | `/api/v1/users/me/dashboard` | GET | Authenticated | Dashboard with `cars`, `commercial`, unified `vehicles`, `leads.by_target` |
-| **Dealer Profile** | `/api/v1/locations/dealers/:dealerId` | GET | Public | Dealer profile with `postedCars`, `postedCommercialVehicles`, `postedVehicles`, `inventory_counts` |
-| **Dealer Profile** | `/api/v1/dealers/:id` | GET | Optional | Dealer profile with `?type=car\|commercial\|all` bypass logic |
-| **Dealer Inventory** | `/api/v1/locations/dealers/:dealerId/commercial` | GET | Public | Full paginated commercial vehicle showroom for dealer |
-| **Dealer Inventory** | `/api/v1/dealers/:id/commercial` | GET | Optional | Full paginated commercial inventory with status scoping |
-| **Dealer Inventory** | `/api/v1/dealers/:id/commercial/filters` | GET | Optional | Dynamic commercial facet metadata with single-flight locking |
-| **Wishlist** | `/api/v1/wishlist` | GET, POST, DELETE | Authenticated | Add, delete, and list wishlisted cars and commercial vehicles |
+| **Bikes** | `/api/v1/bikes` | GET, POST | Public / Auth | Full CRUD, browse, search, and manage bike listings |
+| **Bikes** | `/api/v1/bikes/:id/enquire` | POST | Authenticated | Direct lead generation enquiry for bikes |
+| **Dashboard** | `/api/v1/users/me/dashboard` | GET | Authenticated | Dashboard with `cars`, `commercial`, `bikes`, unified `vehicles`, `leads.by_target` |
+| **Dealer Profile** | `/api/v1/locations/dealers/:dealerId` | GET | Public | Dealer profile with `postedCars`, `postedCommercialVehicles`, `postedBikes`, `inventory_counts` |
+| **Dealer Profile** | `/api/v1/dealers/:id` | GET | Optional | Dealer profile with `?type=car\|commercial\|bike\|all` logic |
+| **Dealer Inventory** | `/api/v1/locations/dealers/:dealerId/bikes` | GET | Public | Full paginated bike showroom for dealer |
+| **Dealer Inventory** | `/api/v1/dealers/:id/bikes` | GET | Optional | Full paginated dealer bike inventory |
+| **Wishlist** | `/api/v1/wishlist` | GET, POST, DELETE | Authenticated | Add, delete, and list wishlisted cars, commercial vehicles, and bikes |
+| **Wishlist** | `/api/v1/wishlist/bike/:bikeId` | DELETE, GET | Authenticated | Direct delete bike from wishlist / get bike wishlists |
 | **Wishlist** | `/api/v1/wishlist/commercial/:commercialId` | DELETE | Authenticated | Direct delete commercial vehicle from wishlist |
 | **Wishlist** | `/api/v1/wishlist/car/:carId` | DELETE | Authenticated | Direct delete car from wishlist |
+| **Requirements** | `/api/v1/requirements` | POST, GET | Authenticated | Create & list requirements with `target_type: 'bike'` |
+| **Requirements** | `/api/v1/requirements/:id/match-bikes` | GET | Authenticated | Auto-match bike inventory for buyer requirement |
 | **Commercial Media** | `/api/v1/commercial/:id/video` | POST | Authenticated (Owner) | Upload vehicle showcase video file to Cloudinary |
 | **Commercial Media** | `/api/v1/commercial/:id/audio` | POST | Authenticated (Owner) | Upload engine/vehicle sound audio file to Cloudinary |
 | **Commercial Discovery**| `/api/v1/commercial/:id/similar` | GET | Optional | Find similar commercial vehicles by type, brand & price |

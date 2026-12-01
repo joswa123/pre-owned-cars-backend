@@ -57,6 +57,11 @@ const Model = sequelize.define('Model', {
     allowNull: false,
     comment: 'Soft deletion / active status flag',
   },
+  external_id: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    unique: true,
+  },
 
 }, {
   tableName: 'models',
