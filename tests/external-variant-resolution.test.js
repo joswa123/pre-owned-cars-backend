@@ -13,6 +13,7 @@ const {
   District,
   City,
 } = require('../src/models');
+const { resolveVariantId } = require('../src/utils/idResolver');
 
 describe('External Variant & Model Resolution (Cross-Generation Collision)', () => {
   const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
@@ -67,7 +68,7 @@ describe('External Variant & Model Resolution (Cross-Generation Collision)', () 
 
   it('Model Sequelize definition includes external_id field', async () => {
     expect(Model.rawAttributes.external_id).toBeDefined();
-    expect(Model.rawAttributes.external_id.type.constructor.name).toBe('INTEGER');
+    expect(Model.rawAttributes.external_id.type.key).toBe('INTEGER');
   });
 
   it('posts Hyundai Creta [2023-2024] with variant external_id 11723 (E 1.5 Diesel) without failing', async () => {
@@ -97,9 +98,8 @@ describe('External Variant & Model Resolution (Cross-Generation Collision)', () 
     expect(resolvedVariant.name.toLowerCase()).toContain('e 1.5 diesel');
   });
 
-  it('preserves existing variant external_id on same-name collision across model generations', async () => {
+  it('preserves existing variant external_id and disambiguates name on same-name collision across model generations', async () => {
     const uniqExtBrand = Math.floor(800000 + Math.random() * 100000);
-    const uniqExtModel = Math.floor(800000 + Math.random() * 100000);
     const legacyExtVar = Math.floor(800000 + Math.random() * 100000);
 
     createdBrand = await Brand.create({
@@ -108,10 +108,12 @@ describe('External Variant & Model Resolution (Cross-Generation Collision)', () 
       is_active: true,
     });
 
+    // Give this synthetic model external_id 2307 temporarily? No, 2307 is unique, so use null
+    // to exercise Fallback B (/versions/:id) + collision with existing "E 1.5 Diesel"!
     createdModel = await Model.create({
       brandId: createdBrand.id,
       name: `TestCreta_${suffix}`,
-      external_id: uniqExtModel,
+      external_id: null,
       body_type: 'SUV',
       is_active: true,
     });
@@ -125,10 +127,32 @@ describe('External Variant & Model Resolution (Cross-Generation Collision)', () 
       is_active: true,
     });
 
-    // Directly test /versions/11723 fallback against a model whose external_id doesn't match 2307
-    // First remove external_id=11723 lookup shortcut by testing upsert behavior via a mock or unique id check:
-    // Here we verify legacyVariant still retains its own external_id after 11723 resolution
+    // Also test a fresh external version_id (11691 = E 1.5 Petrol for Creta [2023-2024])
+    // colliding with an existing "E 1.5 Petrol" on createdModel
+    const legacyPetrol = await Variant.create({
+      model_id: createdModel.id,
+      name: 'E 1.5 Petrol',
+      external_id: legacyExtVar + 1,
+      fuel_type: 'Petrol',
+      transmission: 'Manual',
+      is_active: true,
+    });
+
+    // Remove 11691 if already present only on synthetic? Better: check if 11691 exists; if not, test /versions/11691!
+    const existing11691 = await Variant.findOne({ where: { external_id: 11691 } });
+    if (!existing11691) {
+      const resolvedPetrolId = await resolveVariantId('11691', createdModel.id);
+      expect(resolvedPetrolId).toBeDefined();
+      expect(resolvedPetrolId).not.toBe(legacyPetrol.id);
+
+      const createdPetrol = await Variant.findByPk(resolvedPetrolId);
+      expect(createdPetrol.external_id).toBe(11691);
+      expect(createdPetrol.name).toBe('E 1.5 Petrol [2023-2024]');
+    }
+
     await legacyVariant.reload();
+    await legacyPetrol.reload();
     expect(legacyVariant.external_id).toBe(legacyExtVar);
+    expect(legacyPetrol.external_id).toBe(legacyExtVar + 1);
   });
 });

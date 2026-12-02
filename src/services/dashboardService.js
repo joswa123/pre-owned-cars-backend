@@ -2,18 +2,235 @@ const { Car, Lead, Requirement, CommercialVehicle, Bike } = require('../models')
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
+const { AppError } = require('../utils/errorHandler');
 
 const CACHE_TTL = 60; // seconds
-const CACHE_KEY_PREFIX = 'dashboard:user:';
+const CACHE_KEY_PREFIX = 'dashboard:v2:user:';
 
 /**
- * Get dashboard summary metrics for an authenticated user (customer or dealer)
+ * Extensible category registry.
+ * Adding a new vehicle vertical requires only one entry here; both DB queries
+ * and split category responses adapt automatically.
+ */
+const CATEGORY_REGISTRY = {
+  car: {
+    key: 'car',
+    inventoryKey: 'cars',
+    getModel: () => (Car.unscoped ? Car.unscoped() : Car),
+    leadIncludeAs: 'car',
+    aliases: ['car', 'cars'],
+  },
+  commercial: {
+    key: 'commercial',
+    inventoryKey: 'commercial',
+    getModel: () => (CommercialVehicle.unscoped ? CommercialVehicle.unscoped() : CommercialVehicle),
+    leadIncludeAs: 'commercialVehicle',
+    aliases: ['commercial', 'commercials', 'commercial_vehicle', 'commercial_vehicles', 'commercialvehicle', 'commercialvehicles'],
+  },
+  bike: {
+    key: 'bike',
+    inventoryKey: 'bikes',
+    getModel: () => (Bike.unscoped ? Bike.unscoped() : Bike),
+    leadIncludeAs: 'bike',
+    aliases: ['bike', 'bikes', 'two-wheeler', 'two_wheeler', 'twowheeler'],
+  },
+};
+
+const ALIAS_TO_CATEGORY = Object.values(CATEGORY_REGISTRY).reduce((acc, cfg) => {
+  cfg.aliases.forEach((alias) => {
+    acc[alias] = cfg.key;
+  });
+  return acc;
+}, {});
+
+const isTruthyQueryFlag = (val) => {
+  if (val === '' || val === true || val === 1) return true;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    return lower === '' || lower === 'true' || lower === '1';
+  }
+  return false;
+};
+
+/**
+ * Resolve category filter from query params:
+ * - ?category=bikes | ?category=bike | ?target_type=bike | ?type=cars
+ * - Shorthand flags: ?bikes | ?cars | ?commercial (or =true / =1)
+ */
+const resolveRequestedCategory = (options = {}) => {
+  const explicitRaw = options.category ?? options.target_type ?? options.type;
+  if (explicitRaw !== undefined && explicitRaw !== null && String(explicitRaw).trim() !== '') {
+    const normalized = String(explicitRaw).trim().toLowerCase();
+    if (normalized === 'all') return '';
+    if (ALIAS_TO_CATEGORY[normalized]) return ALIAS_TO_CATEGORY[normalized];
+    throw new AppError(
+      `Invalid category '${explicitRaw}'. Valid categories: ${Object.keys(CATEGORY_REGISTRY).join(', ')}, all.`,
+      400
+    );
+  }
+
+  for (const [alias, canonicalKey] of Object.entries(ALIAS_TO_CATEGORY)) {
+    if (Object.prototype.hasOwnProperty.call(options, alias) && isTruthyQueryFlag(options[alias])) {
+      return canonicalKey;
+    }
+  }
+
+  return '';
+};
+
+const createEmptyInventoryCounts = () => ({
+  total: 0,
+  active: 0,
+  sold: 0,
+  deleted: 0,
+  expired: 0,
+});
+
+const createEmptyLeadCounts = (categoryKeys = null) => {
+  const base = {
+    total: 0,
+    active_inventory: 0,
+    deleted_inventory: 0,
+    by_source: {
+      whatsapp: 0,
+      call: 0,
+      message: 0,
+    },
+  };
+  if (Array.isArray(categoryKeys)) {
+    base.by_target = categoryKeys.reduce((acc, key) => {
+      acc[key] = 0;
+      return acc;
+    }, {});
+  }
+  return base;
+};
+
+const createEmptyRequirementCounts = (categoryKeys = null) => {
+  const base = {
+    total: 0,
+    active: 0,
+    expired: 0,
+    bought: 0,
+    deleted: 0,
+  };
+  if (Array.isArray(categoryKeys)) {
+    base.by_target = categoryKeys.reduce((acc, key) => {
+      acc[key] = 0;
+      return acc;
+    }, {});
+  }
+  return base;
+};
+
+const createEmptyCategoryBlock = (inventoryRef) => ({
+  seller: {
+    inventory: inventoryRef,
+    leads_received: createEmptyLeadCounts(),
+  },
+  buyer: {
+    requirements: createEmptyRequirementCounts(),
+    enquiries_sent: createEmptyLeadCounts(),
+  },
+});
+
+const populateInventoryCounts = (rows, target) => {
+  if (!Array.isArray(rows)) return;
+  rows.forEach((row) => {
+    const status = (row.status || '').trim().toLowerCase();
+    const count = parseInt(row.count, 10) || 0;
+    if (status === 'active') {
+      target.active = count;
+      target.total += count;
+    } else if (status === 'sold') {
+      target.sold = count;
+      target.total += count;
+    } else if (status === 'expired') {
+      target.expired = count;
+      target.total += count;
+    } else if (status === 'deleted') {
+      target.deleted = count;
+    } else {
+      target.total += count;
+    }
+  });
+};
+
+const buildLeadWhere = (baseWhere, requestedCategory) => {
+  if (!requestedCategory) return baseWhere;
+  if (requestedCategory === 'car') {
+    return {
+      ...baseWhere,
+      [Op.or]: [{ target_type: 'car' }, { target_type: null }],
+    };
+  }
+  return {
+    ...baseWhere,
+    target_type: requestedCategory,
+  };
+};
+
+const buildLeadIncludes = (activeCategories) =>
+  activeCategories.map((cfg) => ({
+    model: cfg.getModel(),
+    as: cfg.leadIncludeAs,
+    attributes: ['id', 'status', 'deleted_at'],
+    required: false,
+  }));
+
+const extractVehicleFromLead = (leadRow, targetType, activeCategories) => {
+  const cfg = CATEGORY_REGISTRY[targetType];
+  if (cfg && leadRow[cfg.leadIncludeAs]) {
+    return leadRow[cfg.leadIncludeAs];
+  }
+  for (const activeCfg of activeCategories) {
+    if (leadRow[activeCfg.leadIncludeAs]) {
+      return leadRow[activeCfg.leadIncludeAs];
+    }
+  }
+  return null;
+};
+
+const formatSingleCategoryResponse = (categoryKey, categoryBlock, requestedRole) => {
+  if (requestedRole === 'seller') {
+    return {
+      category: categoryKey,
+      role: 'seller',
+      inventory: categoryBlock.seller.inventory,
+      leads_received: categoryBlock.seller.leads_received,
+    };
+  }
+  if (requestedRole === 'buyer') {
+    return {
+      category: categoryKey,
+      role: 'buyer',
+      requirements: categoryBlock.buyer.requirements,
+      enquiries_sent: categoryBlock.buyer.enquiries_sent,
+    };
+  }
+  return {
+    category: categoryKey,
+    seller: categoryBlock.seller,
+    buyer: categoryBlock.buyer,
+    inventory: categoryBlock.seller.inventory,
+    leads_received: categoryBlock.seller.leads_received,
+    requirements: categoryBlock.buyer.requirements,
+    enquiries_sent: categoryBlock.buyer.enquiries_sent,
+  };
+};
+
+/**
+ * Get dashboard summary metrics for an authenticated user (customer or dealer).
+ * Supports category filtering (?category=bikes|cars|commercial or ?bikes|?cars|?commercial)
+ * so only the requested vertical is queried and returned.
+ *
  * @param {string} userId
  * @param {string} role ('customer' | 'dealer' | 'admin')
+ * @param {Object} options
  * @returns {Promise<Object>}
  */
 exports.getDashboardSummary = async (userId, role, options = {}) => {
-  const requestedCategory = (options.category || options.target_type || options.type || '').trim().toLowerCase();
+  const requestedCategory = resolveRequestedCategory(options);
   const requestedRole = (options.role || '').trim().toLowerCase();
   const cacheKey = `${CACHE_KEY_PREFIX}${userId}:${requestedCategory || 'all'}:${requestedRole || 'all'}`;
 
@@ -29,670 +246,276 @@ exports.getDashboardSummary = async (userId, role, options = {}) => {
     }
   }
 
-  // 2. Leads ownership mapping: Dashboard counts leads received on user's vehicle listings (seller_id)
-  const leadWhere = { seller_id: userId };
+  const allCategoryKeys = Object.keys(CATEGORY_REGISTRY);
+  const activeCategories = requestedCategory
+    ? [CATEGORY_REGISTRY[requestedCategory]]
+    : Object.values(CATEGORY_REGISTRY);
 
-  // 3. Dynamic Expiry: Auto-expire active requirements past expiry date before counting
+  // 2. Dynamic Expiry: Auto-expire active requirements past expiry date before counting
   try {
-    await Requirement.update(
-      { status: 'expired' },
+    const expiryWhere = buildLeadWhere(
       {
-        where: {
-          user_id: userId,
-          status: 'active',
-          expiry_date: { [Op.lt]: new Date() },
-        },
-      }
+        user_id: userId,
+        status: 'active',
+        expiry_date: { [Op.lt]: new Date() },
+      },
+      requestedCategory
     );
+    await Requirement.update({ status: 'expired' }, { where: expiryWhere });
   } catch (expErr) {
     console.error('Requirement auto-expiry error in getDashboardSummary:', expErr);
   }
 
-  // 4. Parallel aggregated COUNT queries with GROUP BY
+  // 3. Query only the active category/categories in parallel
+  const sellerLeadWhere = buildLeadWhere({ seller_id: userId }, requestedCategory);
+  const buyerLeadWhere = buildLeadWhere({ buyer_id: userId }, requestedCategory);
+  const requirementWhere = buildLeadWhere({ user_id: userId }, requestedCategory);
+  const leadIncludes = buildLeadIncludes(activeCategories);
+
   const [
-    carCounts,
-    commercialCounts,
-    bikeCounts,
+    inventoryRowsByCategory,
     sellerLeadCounts,
     buyerEnquiryCounts,
     requirementCounts,
     sellerLeadsWithVehicleStatus,
     buyerEnquiriesWithVehicleStatus,
   ] = await Promise.all([
-    // Cars by status (unscoped to correctly capture active, sold, and deleted statuses)
-    Car.unscoped().findAll({
-      where: { user_id: userId },
-      attributes: ['status', [sequelize.fn('COUNT', sequelize.col('status')), 'count']],
-      group: ['status'],
-      raw: true,
-    }),
-    // Commercial vehicles by status
-    CommercialVehicle.findAll({
-      where: { user_id: userId },
-      attributes: ['status', [sequelize.fn('COUNT', sequelize.col('status')), 'count']],
-      group: ['status'],
-      raw: true,
-    }),
-    // Bikes by status (unscoped to capture active, sold, expired, and deleted)
-    Bike.unscoped().findAll({
-      where: { user_id: userId },
-      attributes: ['status', [sequelize.fn('COUNT', sequelize.col('status')), 'count']],
-      group: ['status'],
-      raw: true,
-    }),
-    // Seller Leads received by source and target_type
+    Promise.all(
+      activeCategories.map((cfg) =>
+        cfg.getModel().findAll({
+          where: { user_id: userId },
+          attributes: ['status', [sequelize.fn('COUNT', sequelize.col('status')), 'count']],
+          group: ['status'],
+          raw: true,
+        })
+      )
+    ),
     Lead.findAll({
-      where: leadWhere,
+      where: sellerLeadWhere,
       attributes: ['source', 'target_type', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
       group: ['source', 'target_type'],
       raw: true,
     }),
-    // Buyer Enquiries sent by source and target_type
     Lead.findAll({
-      where: { buyer_id: userId },
+      where: buyerLeadWhere,
       attributes: ['source', 'target_type', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
       group: ['source', 'target_type'],
       raw: true,
     }),
-    // Requirements by status and target_type
     Requirement.findAll({
-      where: { user_id: userId },
+      where: requirementWhere,
       attributes: ['status', 'target_type', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
       group: ['status', 'target_type'],
       raw: true,
     }),
-    // Seller Leads with vehicle status to compute active_inventory vs deleted_inventory
     Lead.findAll({
-      where: leadWhere,
+      where: sellerLeadWhere,
       attributes: ['id', 'source', 'target_type', 'target_id', 'car_id'],
-      include: [
-        {
-          model: Car.unscoped(),
-          as: 'car',
-          attributes: ['id', 'status', 'deleted_at'],
-          required: false,
-        },
-        {
-          model: CommercialVehicle.unscoped ? CommercialVehicle.unscoped() : CommercialVehicle,
-          as: 'commercialVehicle',
-          attributes: ['id', 'status', 'deleted_at'],
-          required: false,
-        },
-        {
-          model: Bike.unscoped ? Bike.unscoped() : Bike,
-          as: 'bike',
-          attributes: ['id', 'status', 'deleted_at'],
-          required: false,
-        },
-      ],
+      include: leadIncludes,
       raw: false,
     }),
-    // Buyer Enquiries with vehicle status to compute active_inventory vs deleted_inventory
     Lead.findAll({
-      where: { buyer_id: userId },
+      where: buyerLeadWhere,
       attributes: ['id', 'source', 'target_type', 'target_id', 'car_id'],
-      include: [
-        {
-          model: Car.unscoped(),
-          as: 'car',
-          attributes: ['id', 'status', 'deleted_at'],
-          required: false,
-        },
-        {
-          model: CommercialVehicle.unscoped ? CommercialVehicle.unscoped() : CommercialVehicle,
-          as: 'commercialVehicle',
-          attributes: ['id', 'status', 'deleted_at'],
-          required: false,
-        },
-        {
-          model: Bike.unscoped ? Bike.unscoped() : Bike,
-          as: 'bike',
-          attributes: ['id', 'status', 'deleted_at'],
-          required: false,
-        },
-      ],
+      include: leadIncludes,
       raw: false,
     }),
   ]);
 
-  // 5. Build clean, role-separated entities
-  const sellerInventory = {
-    cars: {
-      total: 0,
-      active: 0,
-      sold: 0,
-      deleted: 0,
-      expired: 0,
-    },
-    commercial: {
-      total: 0,
-      active: 0,
-      sold: 0,
-      deleted: 0,
-      expired: 0,
-    },
-    bikes: {
-      total: 0,
-      active: 0,
-      sold: 0,
-      deleted: 0,
-      expired: 0,
-    },
-    vehicles: {
-      total: 0,
-      active: 0,
-      sold: 0,
-      deleted: 0,
-      expired: 0,
-    },
-  };
+  // 4. Build per-category containers
+  const categoryBlocks = {};
+  const sellerInventory = {};
 
-  const sellerLeadsReceived = {
-    total: 0,
-    active_inventory: 0,
-    deleted_inventory: 0,
-    by_source: {
-      whatsapp: 0,
-      call: 0,
-      message: 0,
-    },
-    by_target: {
-      car: 0,
-      commercial: 0,
-      bike: 0,
-    },
-  };
-
-  const buyerRequirements = {
-    total: 0,
-    active: 0,
-    expired: 0,
-    bought: 0,
-    deleted: 0,
-    by_target: {
-      car: 0,
-      commercial: 0,
-      bike: 0,
-    },
-  };
-
-  const buyerEnquiriesSent = {
-    total: 0,
-    active_inventory: 0,
-    deleted_inventory: 0,
-    by_source: {
-      whatsapp: 0,
-      call: 0,
-      message: 0,
-    },
-    by_target: {
-      car: 0,
-      commercial: 0,
-      bike: 0,
-    },
-  };
-
-  // 5b. Build Category-Specific Breakdowns (for Cars vs Commercial tabs)
-  const carCategory = {
-    seller: {
-      inventory: sellerInventory.cars,
-      leads_received: {
-        total: 0,
-        active_inventory: 0,
-        deleted_inventory: 0,
-        by_source: {
-          whatsapp: 0,
-          call: 0,
-          message: 0,
-        },
-      },
-    },
-    buyer: {
-      requirements: {
-        total: 0,
-        active: 0,
-        expired: 0,
-        bought: 0,
-        deleted: 0,
-      },
-      enquiries_sent: {
-        total: 0,
-        active_inventory: 0,
-        deleted_inventory: 0,
-        by_source: {
-          whatsapp: 0,
-          call: 0,
-          message: 0,
-        },
-      },
-    },
-  };
-
-  const commercialCategory = {
-    seller: {
-      inventory: sellerInventory.commercial,
-      leads_received: {
-        total: 0,
-        active_inventory: 0,
-        deleted_inventory: 0,
-        by_source: {
-          whatsapp: 0,
-          call: 0,
-          message: 0,
-        },
-      },
-    },
-    buyer: {
-      requirements: {
-        total: 0,
-        active: 0,
-        expired: 0,
-        bought: 0,
-        deleted: 0,
-      },
-      enquiries_sent: {
-        total: 0,
-        active_inventory: 0,
-        deleted_inventory: 0,
-        by_source: {
-          whatsapp: 0,
-          call: 0,
-          message: 0,
-        },
-      },
-    },
-  };
-
-  const bikeCategory = {
-    seller: {
-      inventory: sellerInventory.bikes,
-      leads_received: {
-        total: 0,
-        active_inventory: 0,
-        deleted_inventory: 0,
-        by_source: {
-          whatsapp: 0,
-          call: 0,
-          message: 0,
-        },
-      },
-    },
-    buyer: {
-      requirements: {
-        total: 0,
-        active: 0,
-        expired: 0,
-        bought: 0,
-        deleted: 0,
-      },
-      enquiries_sent: {
-        total: 0,
-        active_inventory: 0,
-        deleted_inventory: 0,
-        by_source: {
-          whatsapp: 0,
-          call: 0,
-          message: 0,
-        },
-      },
-    },
-  };
-
-  // 6. Populate Car Counts (Total excludes soft-deleted records)
-  carCounts.forEach((row) => {
-    const status = row.status;
-    const count = parseInt(row.count, 10) || 0;
-    if (status === 'active') {
-      sellerInventory.cars.active = count;
-      sellerInventory.cars.total += count;
-    } else if (status === 'sold') {
-      sellerInventory.cars.sold = count;
-      sellerInventory.cars.total += count;
-    } else if (status === 'expired') {
-      sellerInventory.cars.expired = count;
-      sellerInventory.cars.total += count;
-    } else if (status === 'deleted') {
-      sellerInventory.cars.deleted = count;
-    } else {
-      sellerInventory.cars.total += count;
-    }
+  activeCategories.forEach((cfg, index) => {
+    const inv = createEmptyInventoryCounts();
+    populateInventoryCounts(inventoryRowsByCategory[index], inv);
+    sellerInventory[cfg.inventoryKey] = inv;
+    categoryBlocks[cfg.key] = createEmptyCategoryBlock(inv);
   });
 
-  // 7. Populate Commercial Vehicle Counts (Total excludes soft-deleted records)
-  commercialCounts.forEach((row) => {
-    const status = row.status;
-    const count = parseInt(row.count, 10) || 0;
-    if (status === 'active') {
-      sellerInventory.commercial.active = count;
-      sellerInventory.commercial.total += count;
-    } else if (status === 'sold') {
-      sellerInventory.commercial.sold = count;
-      sellerInventory.commercial.total += count;
-    } else if (status === 'expired') {
-      sellerInventory.commercial.expired = count;
-      sellerInventory.commercial.total += count;
-    } else if (status === 'deleted') {
-      sellerInventory.commercial.deleted = count;
-    } else {
-      sellerInventory.commercial.total += count;
-    }
-  });
+  // 5. Aggregate leads, enquiries, and requirements into category blocks (and master totals if needed)
+  const sellerLeadsReceived = createEmptyLeadCounts(allCategoryKeys);
+  const buyerEnquiriesSent = createEmptyLeadCounts(allCategoryKeys);
+  const buyerRequirements = createEmptyRequirementCounts(allCategoryKeys);
 
-  // 7b. Populate Bike Counts (Total excludes soft-deleted records)
-  bikeCounts.forEach((row) => {
-    const status = row.status;
-    const count = parseInt(row.count, 10) || 0;
-    if (status === 'active') {
-      sellerInventory.bikes.active = count;
-      sellerInventory.bikes.total += count;
-    } else if (status === 'sold') {
-      sellerInventory.bikes.sold = count;
-      sellerInventory.bikes.total += count;
-    } else if (status === 'expired') {
-      sellerInventory.bikes.expired = count;
-      sellerInventory.bikes.total += count;
-    } else if (status === 'deleted') {
-      sellerInventory.bikes.deleted = count;
-    } else {
-      sellerInventory.bikes.total += count;
-    }
-  });
-
-  // 8. Populate Unified Vehicles Object (sums up statuses across all sources)
-  sellerInventory.vehicles.active = sellerInventory.cars.active + sellerInventory.commercial.active + sellerInventory.bikes.active;
-  sellerInventory.vehicles.sold = sellerInventory.cars.sold + sellerInventory.commercial.sold + sellerInventory.bikes.sold;
-  sellerInventory.vehicles.deleted = sellerInventory.cars.deleted + sellerInventory.commercial.deleted + sellerInventory.bikes.deleted;
-  sellerInventory.vehicles.expired = (sellerInventory.cars.expired || 0) + sellerInventory.commercial.expired + sellerInventory.bikes.expired;
-  sellerInventory.vehicles.total = sellerInventory.cars.total + sellerInventory.commercial.total + sellerInventory.bikes.total;
-
-  // 9. Populate Seller Lead Counts (leads received by seller on their listings)
   sellerLeadCounts.forEach((row) => {
     const source = (row.source || 'message').trim().toLowerCase();
-    const targetType = (row.target_type || 'car').trim().toLowerCase();
+    const targetType = CATEGORY_REGISTRY[(row.target_type || 'car').trim().toLowerCase()]
+      ? (row.target_type || 'car').trim().toLowerCase()
+      : 'car';
     const count = parseInt(row.count, 10) || 0;
 
     sellerLeadsReceived.total += count;
-
-    if (sellerLeadsReceived.by_source[source] !== undefined) {
-      sellerLeadsReceived.by_source[source] += count;
-    } else {
-      sellerLeadsReceived.by_source[source] = count;
+    sellerLeadsReceived.by_source[source] = (sellerLeadsReceived.by_source[source] || 0) + count;
+    if (sellerLeadsReceived.by_target[targetType] !== undefined) {
+      sellerLeadsReceived.by_target[targetType] += count;
     }
 
-    if (targetType === 'commercial') {
-      sellerLeadsReceived.by_target.commercial += count;
-      commercialCategory.seller.leads_received.total += count;
-      if (commercialCategory.seller.leads_received.by_source[source] !== undefined) {
-        commercialCategory.seller.leads_received.by_source[source] += count;
-      } else {
-        commercialCategory.seller.leads_received.by_source[source] = count;
-      }
-    } else if (targetType === 'bike') {
-      sellerLeadsReceived.by_target.bike += count;
-      bikeCategory.seller.leads_received.total += count;
-      if (bikeCategory.seller.leads_received.by_source[source] !== undefined) {
-        bikeCategory.seller.leads_received.by_source[source] += count;
-      } else {
-        bikeCategory.seller.leads_received.by_source[source] = count;
-      }
-    } else {
-      sellerLeadsReceived.by_target.car += count;
-      carCategory.seller.leads_received.total += count;
-      if (carCategory.seller.leads_received.by_source[source] !== undefined) {
-        carCategory.seller.leads_received.by_source[source] += count;
-      } else {
-        carCategory.seller.leads_received.by_source[source] = count;
-      }
+    const catLeads = categoryBlocks[targetType]?.seller.leads_received;
+    if (catLeads) {
+      catLeads.total += count;
+      catLeads.by_source[source] = (catLeads.by_source[source] || 0) + count;
     }
   });
 
-  // 9b. Populate Active vs Deleted Inventory Breakdown for Seller Leads
   if (Array.isArray(sellerLeadsWithVehicleStatus)) {
     sellerLeadsWithVehicleStatus.forEach((l) => {
       const tType = (l.target_type || 'car').toLowerCase();
-      const veh = tType === 'commercial' ? l.commercialVehicle : (tType === 'bike' ? l.bike : (l.car || l.commercialVehicle || l.bike));
-      const targetCat = tType === 'commercial' ? commercialCategory : (tType === 'bike' ? bikeCategory : carCategory);
+      const veh = extractVehicleFromLead(l, tType, activeCategories);
       const isDeleted = !veh || veh.status === 'deleted' || veh.deleted_at !== null;
+      const catLeads = categoryBlocks[tType]?.seller.leads_received;
+
       if (isDeleted) {
         sellerLeadsReceived.deleted_inventory++;
-        targetCat.seller.leads_received.deleted_inventory++;
+        if (catLeads) catLeads.deleted_inventory++;
       } else {
         sellerLeadsReceived.active_inventory++;
-        targetCat.seller.leads_received.active_inventory++;
+        if (catLeads) catLeads.active_inventory++;
       }
     });
   }
 
-  // 10. Populate Buyer Enquiry Counts (enquiries sent by user to other sellers)
   buyerEnquiryCounts.forEach((row) => {
     const source = (row.source || 'message').trim().toLowerCase();
-    const targetType = (row.target_type || 'car').trim().toLowerCase();
+    const targetType = CATEGORY_REGISTRY[(row.target_type || 'car').trim().toLowerCase()]
+      ? (row.target_type || 'car').trim().toLowerCase()
+      : 'car';
     const count = parseInt(row.count, 10) || 0;
 
     buyerEnquiriesSent.total += count;
-
-    if (buyerEnquiriesSent.by_source[source] !== undefined) {
-      buyerEnquiriesSent.by_source[source] += count;
-    } else {
-      buyerEnquiriesSent.by_source[source] = count;
+    buyerEnquiriesSent.by_source[source] = (buyerEnquiriesSent.by_source[source] || 0) + count;
+    if (buyerEnquiriesSent.by_target[targetType] !== undefined) {
+      buyerEnquiriesSent.by_target[targetType] += count;
     }
 
-    if (targetType === 'commercial') {
-      buyerEnquiriesSent.by_target.commercial += count;
-      commercialCategory.buyer.enquiries_sent.total += count;
-      if (commercialCategory.buyer.enquiries_sent.by_source[source] !== undefined) {
-        commercialCategory.buyer.enquiries_sent.by_source[source] += count;
-      } else {
-        commercialCategory.buyer.enquiries_sent.by_source[source] = count;
-      }
-    } else if (targetType === 'bike') {
-      buyerEnquiriesSent.by_target.bike += count;
-      bikeCategory.buyer.enquiries_sent.total += count;
-      if (bikeCategory.buyer.enquiries_sent.by_source[source] !== undefined) {
-        bikeCategory.buyer.enquiries_sent.by_source[source] += count;
-      } else {
-        bikeCategory.buyer.enquiries_sent.by_source[source] = count;
-      }
-    } else {
-      buyerEnquiriesSent.by_target.car += count;
-      carCategory.buyer.enquiries_sent.total += count;
-      if (carCategory.buyer.enquiries_sent.by_source[source] !== undefined) {
-        carCategory.buyer.enquiries_sent.by_source[source] += count;
-      } else {
-        carCategory.buyer.enquiries_sent.by_source[source] = count;
-      }
+    const catEnq = categoryBlocks[targetType]?.buyer.enquiries_sent;
+    if (catEnq) {
+      catEnq.total += count;
+      catEnq.by_source[source] = (catEnq.by_source[source] || 0) + count;
     }
   });
 
-  // 10b. Populate Active vs Deleted Inventory Breakdown for Buyer Enquiries
   if (Array.isArray(buyerEnquiriesWithVehicleStatus)) {
     buyerEnquiriesWithVehicleStatus.forEach((l) => {
       const tType = (l.target_type || 'car').toLowerCase();
-      const veh = tType === 'commercial' ? l.commercialVehicle : (tType === 'bike' ? l.bike : (l.car || l.commercialVehicle || l.bike));
-      const targetCat = tType === 'commercial' ? commercialCategory : (tType === 'bike' ? bikeCategory : carCategory);
+      const veh = extractVehicleFromLead(l, tType, activeCategories);
       const isDeleted = !veh || veh.status === 'deleted' || veh.deleted_at !== null;
+      const catEnq = categoryBlocks[tType]?.buyer.enquiries_sent;
+
       if (isDeleted) {
         buyerEnquiriesSent.deleted_inventory++;
-        targetCat.buyer.enquiries_sent.deleted_inventory++;
+        if (catEnq) catEnq.deleted_inventory++;
       } else {
         buyerEnquiriesSent.active_inventory++;
-        targetCat.buyer.enquiries_sent.active_inventory++;
+        if (catEnq) catEnq.active_inventory++;
       }
     });
   }
 
-  // 11. Populate Requirement Counts (buying requirements posted by user)
   requirementCounts.forEach((row) => {
     const status = (row.status || 'active').trim().toLowerCase();
-    const targetType = (row.target_type || 'car').trim().toLowerCase();
+    const targetType = CATEGORY_REGISTRY[(row.target_type || 'car').trim().toLowerCase()]
+      ? (row.target_type || 'car').trim().toLowerCase()
+      : 'car';
     const count = parseInt(row.count, 10) || 0;
-
-    const catReq = targetType === 'commercial'
-      ? commercialCategory.buyer.requirements
-      : (targetType === 'bike' ? bikeCategory.buyer.requirements : carCategory.buyer.requirements);
+    const catReq = categoryBlocks[targetType]?.buyer.requirements;
 
     if (status === 'active') {
       buyerRequirements.active += count;
       buyerRequirements.total += count;
-      catReq.active += count;
-      catReq.total += count;
+      if (catReq) {
+        catReq.active += count;
+        catReq.total += count;
+      }
     } else if (status === 'expired') {
       buyerRequirements.expired += count;
       buyerRequirements.total += count;
-      catReq.expired += count;
-      catReq.total += count;
+      if (catReq) {
+        catReq.expired += count;
+        catReq.total += count;
+      }
     } else if (status === 'bought') {
       buyerRequirements.bought += count;
       buyerRequirements.total += count;
-      catReq.bought += count;
-      catReq.total += count;
+      if (catReq) {
+        catReq.bought += count;
+        catReq.total += count;
+      }
     } else if (status === 'deleted') {
       buyerRequirements.deleted += count;
-      catReq.deleted += count;
+      if (catReq) catReq.deleted += count;
     }
 
-    if (targetType === 'commercial') {
-      buyerRequirements.by_target.commercial += count;
-    } else if (targetType === 'bike') {
-      buyerRequirements.by_target.bike += count;
-    } else {
-      buyerRequirements.by_target.car += count;
+    if (buyerRequirements.by_target[targetType] !== undefined) {
+      buyerRequirements.by_target[targetType] += count;
     }
   });
 
-  // 12. Final Master Result
-  const masterResult = {
-    // ──────── CATEGORY-FIRST BREAKDOWN (For Tabs / Category Switchers) ────────
-    categories: {
-      car: carCategory,
-      commercial: commercialCategory,
-      bike: bikeCategory,
-    },
+  // 6. Build response payload: strict split when a specific category is requested
+  let responsePayload;
 
-    // ──────── ROLE-FIRST BREAKDOWN ────────
-    seller: {
-      inventory: sellerInventory,
-      leads_received: sellerLeadsReceived,
-    },
+  if (requestedCategory) {
+    responsePayload = formatSingleCategoryResponse(
+      requestedCategory,
+      categoryBlocks[requestedCategory],
+      requestedRole
+    );
+  } else {
+    const vehiclesAggregate = createEmptyInventoryCounts();
+    Object.values(sellerInventory).forEach((inv) => {
+      vehiclesAggregate.active += inv.active;
+      vehiclesAggregate.sold += inv.sold;
+      vehiclesAggregate.deleted += inv.deleted;
+      vehiclesAggregate.expired += inv.expired;
+      vehiclesAggregate.total += inv.total;
+    });
+    sellerInventory.vehicles = vehiclesAggregate;
 
-    buyer: {
+    const masterResult = {
+      categories: categoryBlocks,
+      seller: {
+        inventory: sellerInventory,
+        leads_received: sellerLeadsReceived,
+      },
+      buyer: {
+        requirements: buyerRequirements,
+        enquiries_sent: buyerEnquiriesSent,
+      },
+      // Backward compatibility fields
+      cars: sellerInventory.cars,
+      commercial: sellerInventory.commercial,
+      bikes: sellerInventory.bikes,
+      vehicles: sellerInventory.vehicles,
+      leads: sellerLeadsReceived,
       requirements: buyerRequirements,
-      enquiries_sent: buyerEnquiriesSent,
-    },
-
-    // ──────── BACKWARD COMPATIBILITY (Existing Screens) ────────
-    cars: sellerInventory.cars,
-    commercial: sellerInventory.commercial,
-    bikes: sellerInventory.bikes,
-    vehicles: sellerInventory.vehicles,
-    leads: sellerLeadsReceived,
-    requirements: buyerRequirements,
-  };
-
-  // 13. Determine Response Shape Based on Query Options
-  let responsePayload = masterResult;
-
-  if (requestedCategory === 'car') {
-    if (requestedRole === 'seller') {
-      responsePayload = {
-        category: 'car',
-        role: 'seller',
-        inventory: carCategory.seller.inventory,
-        leads_received: carCategory.seller.leads_received,
-      };
-    } else if (requestedRole === 'buyer') {
-      responsePayload = {
-        category: 'car',
-        role: 'buyer',
-        requirements: carCategory.buyer.requirements,
-        enquiries_sent: carCategory.buyer.enquiries_sent,
-      };
-    } else {
-      responsePayload = {
-        category: 'car',
-        seller: carCategory.seller,
-        buyer: carCategory.buyer,
-        inventory: carCategory.seller.inventory,
-        leads_received: carCategory.seller.leads_received,
-        requirements: carCategory.buyer.requirements,
-        enquiries_sent: carCategory.buyer.enquiries_sent,
-      };
-    }
-  } else if (requestedCategory === 'commercial') {
-    if (requestedRole === 'seller') {
-      responsePayload = {
-        category: 'commercial',
-        role: 'seller',
-        inventory: commercialCategory.seller.inventory,
-        leads_received: commercialCategory.seller.leads_received,
-      };
-    } else if (requestedRole === 'buyer') {
-      responsePayload = {
-        category: 'commercial',
-        role: 'buyer',
-        requirements: commercialCategory.buyer.requirements,
-        enquiries_sent: commercialCategory.buyer.enquiries_sent,
-      };
-    } else {
-      responsePayload = {
-        category: 'commercial',
-        seller: commercialCategory.seller,
-        buyer: commercialCategory.buyer,
-        inventory: commercialCategory.seller.inventory,
-        leads_received: commercialCategory.seller.leads_received,
-        requirements: commercialCategory.buyer.requirements,
-        enquiries_sent: commercialCategory.buyer.enquiries_sent,
-      };
-    }
-  } else if (requestedCategory === 'bike') {
-    if (requestedRole === 'seller') {
-      responsePayload = {
-        category: 'bike',
-        role: 'seller',
-        inventory: bikeCategory.seller.inventory,
-        leads_received: bikeCategory.seller.leads_received,
-      };
-    } else if (requestedRole === 'buyer') {
-      responsePayload = {
-        category: 'bike',
-        role: 'buyer',
-        requirements: bikeCategory.buyer.requirements,
-        enquiries_sent: bikeCategory.buyer.enquiries_sent,
-      };
-    } else {
-      responsePayload = {
-        category: 'bike',
-        seller: bikeCategory.seller,
-        buyer: bikeCategory.buyer,
-        inventory: bikeCategory.seller.inventory,
-        leads_received: bikeCategory.seller.leads_received,
-        requirements: bikeCategory.buyer.requirements,
-        enquiries_sent: bikeCategory.buyer.enquiries_sent,
-      };
-    }
-  } else if (requestedRole === 'seller') {
-    responsePayload = {
-      role: 'seller',
-      ...masterResult.seller,
-      by_category: {
-        car: carCategory.seller,
-        commercial: commercialCategory.seller,
-        bike: bikeCategory.seller,
-      },
     };
-  } else if (requestedRole === 'buyer') {
-    responsePayload = {
-      role: 'buyer',
-      ...masterResult.buyer,
-      by_category: {
-        car: carCategory.buyer,
-        commercial: commercialCategory.buyer,
-        bike: bikeCategory.buyer,
-      },
-    };
+
+    if (requestedRole === 'seller') {
+      const byCategory = {};
+      allCategoryKeys.forEach((key) => {
+        byCategory[key] = categoryBlocks[key].seller;
+      });
+      responsePayload = {
+        role: 'seller',
+        ...masterResult.seller,
+        by_category: byCategory,
+      };
+    } else if (requestedRole === 'buyer') {
+      const byCategory = {};
+      allCategoryKeys.forEach((key) => {
+        byCategory[key] = categoryBlocks[key].buyer;
+      });
+      responsePayload = {
+        role: 'buyer',
+        ...masterResult.buyer,
+        by_category: byCategory,
+      };
+    } else {
+      responsePayload = masterResult;
+    }
   }
 
-  // 14. Cache in Redis
+  // 7. Cache in Redis
   if (redisClient.isOpen) {
     try {
       await redisClient.setEx(cacheKey, CACHE_TTL, JSON.stringify(responsePayload));
@@ -712,13 +535,17 @@ exports.invalidateDashboardCache = async (userId) => {
   if (!userId) return;
   try {
     if (redisClient.isOpen) {
-      // Clear all cached variants (all, car, commercial, seller, buyer)
-      const keys = await redisClient.keys(`${CACHE_KEY_PREFIX}${userId}*`);
-      if (keys && keys.length > 0) {
-        await redisClient.del(keys);
+      const keys = await redisClient.keys(`dashboard:*:user:${userId}*`);
+      const legacyKeys = await redisClient.keys(`dashboard:user:${userId}*`);
+      const allKeys = [...(keys || []), ...(legacyKeys || [])];
+      if (allKeys.length > 0) {
+        await redisClient.del(allKeys);
       }
     }
   } catch (err) {
     console.error('Redis invalidate error in invalidateDashboardCache:', err);
   }
 };
+
+exports.CATEGORY_REGISTRY = CATEGORY_REGISTRY;
+exports.resolveRequestedCategory = resolveRequestedCategory;
