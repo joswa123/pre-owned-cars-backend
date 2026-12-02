@@ -220,7 +220,7 @@ const updateRequirementSchema = Joi.object({
 
 const queryRequirementSchema = Joi.object({
   status: Joi.string().valid('active', 'expired', 'inactive', 'bought', 'sold', 'deleted', 'all').optional(),
-  target_type: Joi.string().valid('car', 'commercial', 'bike', 'all').optional(),
+  target_type: Joi.string().trim().lowercase().valid('car', 'cars', 'commercial', 'commercials', 'bike', 'bikes', 'all').optional(),
   brand_id: idSchema.optional(),
   vehicle_type_id: idSchema.optional(),
   model_id: idSchema.optional(),

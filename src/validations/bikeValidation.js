@@ -19,6 +19,10 @@ const FUEL_TYPE_MAP = {
 };
 
 const OWNERSHIP_TYPES_IN = [
+  '1st',
+  '2nd',
+  '3rd',
+  '4th+',
   '1st owner',
   '2nd owner',
   '3rd owner',
@@ -26,6 +30,10 @@ const OWNERSHIP_TYPES_IN = [
 ];
 
 const OWNERSHIP_MAP = {
+  '1st': '1st Owner',
+  '2nd': '2nd Owner',
+  '3rd': '3rd Owner',
+  '4th+': '4th+ Owner',
   '1st owner': '1st Owner',
   '2nd owner': '2nd Owner',
   '3rd owner': '3rd Owner',
@@ -75,10 +83,10 @@ const enumString = (values) =>
  * Validation schema for creating a Bike listing
  */
 const createBikeSchema = Joi.object({
-  brand_id: requiredHybridId,
+  brand_id: optionalHybridId,
   brand: Joi.string().trim().max(100).optional(),
 
-  model_id: requiredHybridId,
+  model_id: optionalHybridId,
   model: Joi.string().trim().max(100).optional(),
 
   vehicle_type_id: optionalHybridId,
@@ -91,6 +99,11 @@ const createBikeSchema = Joi.object({
   price: Joi.number().positive().max(100000000).required(),
   price_negotiable: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional().default(false),
   priceNegotiable: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
+
+  engine_capacity_cc: Joi.number().integer().min(1).max(5000).allow('', null).optional(),
+  engine_capacity: Joi.number().integer().min(1).max(5000).allow('', null).optional(),
+  mileage_kmpl: Joi.number().min(1).max(500).allow('', null).optional(),
+  body_type: Joi.string().trim().max(60).allow('', null).optional(),
 
   b2b: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
   b2b_listing: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional().default(false),
@@ -138,7 +151,7 @@ const createBikeSchema = Joi.object({
     Joi.string().trim().pattern(/^https:\/\/res\.cloudinary\.com\//).message('Audio URL must start with https://res.cloudinary.com/'),
     Joi.string().allow('', null)
   ).optional(),
-}).unknown(true);
+}).or('brand_id', 'brand').or('model_id', 'model').unknown(true);
 
 /**
  * Validation schema for updating a Bike listing
@@ -160,6 +173,11 @@ const updateBikeSchema = Joi.object({
   price: Joi.number().positive().max(100000000).optional(),
   price_negotiable: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
   priceNegotiable: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
+
+  engine_capacity_cc: Joi.number().integer().min(1).max(5000).allow('', null).optional(),
+  engine_capacity: Joi.number().integer().min(1).max(5000).allow('', null).optional(),
+  mileage_kmpl: Joi.number().min(1).max(500).allow('', null).optional(),
+  body_type: Joi.string().trim().max(60).allow('', null).optional(),
 
   b2b: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
   b2b_listing: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
@@ -258,6 +276,7 @@ const queryBikeSchema = Joi.object({
 
   ownership: Joi.string().allow('', null).optional(),
   ownerships: Joi.alternatives().try(Joi.array(), Joi.string()).allow('', null).optional(),
+  body_type: Joi.string().allow('', null).optional(),
 
   min_year: Joi.number().integer().min(1900).max(2100).allow('', null).optional(),
   max_year: Joi.number().integer().min(1900).max(2100).allow('', null).optional(),
@@ -300,6 +319,17 @@ const mapToBikeDbValues = (data) => {
   if (data.fueltype !== undefined && mapped.fuel_type === undefined) mapped.fuel_type = data.fueltype;
   if (data.vehicleType !== undefined && mapped.vehicle_type === undefined) mapped.vehicle_type = data.vehicleType;
   if (data.priceNegotiable !== undefined && mapped.price_negotiable === undefined) mapped.price_negotiable = data.priceNegotiable;
+
+  const rawEngineCc = data.engine_capacity_cc !== undefined ? data.engine_capacity_cc : data.engine_capacity;
+  if (rawEngineCc !== undefined) {
+    mapped.engine_capacity_cc = rawEngineCc !== '' && rawEngineCc !== null ? parseInt(rawEngineCc, 10) : null;
+  }
+  if (data.mileage_kmpl !== undefined) {
+    mapped.mileage_kmpl = data.mileage_kmpl !== '' && data.mileage_kmpl !== null ? Number(data.mileage_kmpl) : null;
+  }
+  if (data.body_type !== undefined) {
+    mapped.body_type = data.body_type && String(data.body_type).trim() !== '' ? String(data.body_type).trim() : null;
+  }
 
   if (mapped.price_negotiable !== undefined) {
     mapped.price_negotiable = mapped.price_negotiable === true || mapped.price_negotiable === 'true' || mapped.price_negotiable === 1 || mapped.price_negotiable === '1';

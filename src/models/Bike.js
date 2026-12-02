@@ -74,6 +74,25 @@ const Bike = sequelize.define('Bike', {
     allowNull: false,
     defaultValue: false,
   },
+  engine_capacity_cc: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    defaultValue: null,
+  },
+  mileage_kmpl: {
+    type: DataTypes.DECIMAL(5, 2),
+    allowNull: true,
+    defaultValue: null,
+    get() {
+      const val = this.getDataValue('mileage_kmpl');
+      return val !== null && val !== undefined ? Number(val) : val;
+    },
+  },
+  body_type: {
+    type: DataTypes.STRING(60),
+    allowNull: true,
+    defaultValue: null,
+  },
   description: {
     type: DataTypes.TEXT,
     allowNull: true,

@@ -96,7 +96,7 @@ function formatRequirement(reqInstance) {
     vehicle_name: targetType === 'commercial'
       ? [json.brand?.name, json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Commercial Requirement'
       : (targetType === 'bike'
-          ? [json.brand?.name, json.carModel?.name, json.year].filter(Boolean).join(' ') || 'Bike Requirement'
+          ? [json.brand?.name, json.carModel?.name || json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Bike Requirement'
           : [json.brand?.name, json.carModel?.name, json.year].filter(Boolean).join(' ') || 'Car Requirement'),
   };
 }
@@ -106,11 +106,46 @@ exports.ALLOWED_TRANSMISSIONS = ALLOWED_TRANSMISSIONS;
 exports.resolvePurchasePlanDays = resolvePurchasePlanDays;
 exports.formatRequirement = formatRequirement;
 
+const normalizeTargetTypeFilter = (raw) => {
+  if (!raw) return null;
+  const lower = String(raw).trim().toLowerCase();
+  if (lower === 'all') return 'all';
+  if (lower === 'cars') return 'car';
+  if (lower === 'commercials') return 'commercial';
+  if (lower === 'bikes') return 'bike';
+  return lower;
+};
+
 /**
- * Create a new Buying Requirement (Polymorphic: Car or Commercial Vehicle)
+ * Resolves a CarType / VehicleType UUID, slug, or name to its UUID.
+ */
+const resolveVehicleTypeId = async (typeInput, transaction = null) => {
+  if (!typeInput) return null;
+  if (isUuid(typeInput)) {
+    const vt = await CarType.findByPk(typeInput, { transaction });
+    return vt ? vt.id : null;
+  }
+  const trimmedType = String(typeInput).trim();
+  const vt = await CarType.findOne({
+    where: {
+      [Op.or]: [
+        { slug: trimmedType.toLowerCase() },
+        { name: trimmedType },
+      ],
+    },
+    transaction,
+  });
+  return vt ? vt.id : null;
+};
+
+/**
+ * Create a new Buying Requirement (Polymorphic: Car, Commercial Vehicle, or Bike)
  */
 exports.createRequirement = async (userId, data) => {
-  const targetType = (data.target_type || (data.vehicle_type_id || data.vehicleTypeName ? 'commercial' : 'car')).toLowerCase();
+  const rawTarget = data.target_type
+    ? normalizeTargetTypeFilter(data.target_type)
+    : (data.vehicle_type_id || data.vehicleTypeName ? 'commercial' : 'car');
+  const targetType = rawTarget;
   const purchaseDays = resolvePurchasePlanDays(data.purchase_plan_days !== undefined ? data.purchase_plan_days : data.purchase_plan);
 
   const expiryDate = new Date();
@@ -151,22 +186,7 @@ exports.createRequirement = async (userId, data) => {
     const typeInput = data.vehicle_type_id || data.vehicleTypeName || data.vehicle_type;
     if (!typeInput) throw new AppError('vehicle_type_id or vehicleTypeName is required for commercial requirements', 400);
 
-    let vehicleTypeId = null;
-    if (isUuid(typeInput)) {
-      const vt = await CarType.findByPk(typeInput);
-      vehicleTypeId = vt ? vt.id : null;
-    } else {
-      const trimmedType = String(typeInput).trim();
-      const vt = await CarType.findOne({
-        where: {
-          [Op.or]: [
-            { slug: trimmedType.toLowerCase() },
-            { name: trimmedType },
-          ],
-        },
-      });
-      vehicleTypeId = vt ? vt.id : null;
-    }
+    const vehicleTypeId = await resolveVehicleTypeId(typeInput);
     if (!vehicleTypeId) throw new AppError('Vehicle type not found', 404);
 
     const requirement = await Requirement.create({
@@ -209,20 +229,24 @@ exports.createRequirement = async (userId, data) => {
     if (rawModelInput) {
       modelId = await resolveModelId(rawModelInput, brandId, data.body_type || 'Motorcycle');
       if (!modelId) throw new AppError('Model not found', 404);
+      const model = await Model.findByPk(modelId);
+      const modelBrandId = model ? (model.brandId || model.brand_id) : null;
+      if (model && modelBrandId && modelBrandId !== brandId) {
+        throw new AppError('Model does not belong to the selected brand', 400);
+      }
     }
 
     let vehicleTypeId = null;
-    const rawVtInput = data.vehicle_type_id || data.vehicle_type;
+    const rawVtInput = data.vehicle_type_id || data.vehicleTypeName || data.vehicle_type;
     if (rawVtInput) {
-      if (isUuid(rawVtInput)) {
-        const vt = await CarType.findByPk(rawVtInput);
-        vehicleTypeId = vt ? vt.id : null;
-      } else {
-        const vt = await CarType.findOne({
-          where: { [Op.or]: [{ slug: String(rawVtInput).toLowerCase().trim() }, { name: String(rawVtInput).trim() }] },
-        });
-        vehicleTypeId = vt ? vt.id : null;
-      }
+      vehicleTypeId = await resolveVehicleTypeId(rawVtInput);
+      if (!vehicleTypeId) throw new AppError('Vehicle type not found', 404);
+    }
+
+    let normalizedTransmission = null;
+    if (data.transmission !== undefined && data.transmission !== null) {
+      const parsed = parseTransmissionList(data.transmission);
+      normalizedTransmission = parsed.length > 0 ? parsed.join(', ') : null;
     }
 
     const requirement = await Requirement.create({
@@ -237,6 +261,7 @@ exports.createRequirement = async (userId, data) => {
       min_km: minKm,
       max_km: maxKm,
       body_type: data.body_type || null,
+      transmission: normalizedTransmission,
       color: data.color || null,
       purchase_plan_days: purchaseDays,
       expiry_date: expiryDate,
@@ -327,6 +352,7 @@ exports.getMyRequirements = async (userId, filters = {}) => {
   const offset = (page - 1) * limit;
 
   const where = { user_id: userId };
+  const andConditions = [];
 
   // Status filtering with alias normalization
   if (filters.status && filters.status !== 'all') {
@@ -335,10 +361,12 @@ exports.getMyRequirements = async (userId, filters = {}) => {
       where.status = 'active';
       where.expiry_date = { [Op.gt]: new Date() };
     } else if (s === 'inactive' || s === 'expired') {
-      where[Op.or] = [
-        { status: 'expired' },
-        { status: 'active', expiry_date: { [Op.lte]: new Date() } },
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { status: 'expired' },
+          { status: 'active', expiry_date: { [Op.lte]: new Date() } },
+        ],
+      });
     } else if (s === 'bought' || s === 'sold') {
       where.status = 'bought';
     } else if (s === 'deleted') {
@@ -349,25 +377,30 @@ exports.getMyRequirements = async (userId, filters = {}) => {
   }
 
   // Target type filtering
+  const countWhere = { user_id: userId };
   const rawTargetType = filters.target_type || filters.type || filters.targetType || null;
-  if (rawTargetType && rawTargetType !== 'all') {
-    const norm = String(rawTargetType).toLowerCase();
-    if (norm === 'commercial') {
+  const normTargetType = normalizeTargetTypeFilter(rawTargetType);
+  if (normTargetType && normTargetType !== 'all') {
+    if (normTargetType === 'commercial') {
       where.target_type = 'commercial';
-    } else if (norm === 'car') {
-      where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
+      countWhere.target_type = 'commercial';
+    } else if (normTargetType === 'car') {
+      const carCond = { [Op.or]: [{ target_type: 'car' }, { target_type: null }] };
+      andConditions.push(carCond);
+      countWhere[Op.or] = carCond[Op.or];
     } else {
-      where.target_type = norm;
+      where.target_type = normTargetType;
+      countWhere.target_type = normTargetType;
     }
+  }
+
+  if (andConditions.length > 0) {
+    where[Op.and] = andConditions;
   }
 
   const [statusCounts, { count, rows }] = await Promise.all([
     Requirement.findAll({
-      where: {
-        user_id: userId,
-        ...(where.target_type ? { target_type: where.target_type } : {}),
-        ...(where[Op.or] ? { [Op.or]: where[Op.or] } : {}),
-      },
+      where: countWhere,
       attributes: ['status', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
       group: ['status'],
       raw: true,
@@ -501,6 +534,32 @@ exports.updateRequirement = async (requirementId, userId, data) => {
         const resolvedModelId = await resolveModelId(modelInput, resolvedBrandId, data.body_type || 'Motorcycle', transaction);
         if (!resolvedModelId) throw new AppError('Model not found', 404);
         updateData.model_id = resolvedModelId;
+      }
+      const typeInput = data.vehicle_type_id || data.vehicleTypeName || data.vehicle_type;
+      if (typeInput !== undefined) {
+        if (typeInput === '' || typeInput === null) {
+          updateData.vehicle_type_id = null;
+        } else {
+          let vehicleTypeId = null;
+          if (isUuid(typeInput)) {
+            const vt = await CarType.findByPk(typeInput, { transaction });
+            vehicleTypeId = vt ? vt.id : null;
+          } else {
+            const trimmedType = String(typeInput).trim();
+            const vt = await CarType.findOne({
+              where: {
+                [Op.or]: [
+                  { slug: trimmedType.toLowerCase() },
+                  { name: trimmedType },
+                ],
+              },
+              transaction,
+            });
+            vehicleTypeId = vt ? vt.id : null;
+          }
+          if (!vehicleTypeId) throw new AppError('Vehicle type not found', 404);
+          updateData.vehicle_type_id = vehicleTypeId;
+        }
       }
       updateData.target_type = 'bike';
     } else {
@@ -683,14 +742,14 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
   }
 
   const rawTargetType = filters.target_type || filters.type || filters.targetType || null;
-  if (rawTargetType && rawTargetType !== 'all') {
-    const norm = String(rawTargetType).toLowerCase();
-    if (norm === 'commercial') {
+  const normTargetType = normalizeTargetTypeFilter(rawTargetType);
+  if (normTargetType && normTargetType !== 'all') {
+    if (normTargetType === 'commercial') {
       where.target_type = 'commercial';
-    } else if (norm === 'car') {
+    } else if (normTargetType === 'car') {
       where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
     } else {
-      where.target_type = norm;
+      where.target_type = normTargetType;
     }
   }
 
@@ -875,7 +934,7 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
     if (requirement.brand_id) bikeFilters.brand_id = requirement.brand_id;
     if (requirement.model_id) bikeFilters.model_id = requirement.model_id;
     if (requirement.vehicle_type_id) bikeFilters.vehicle_type_id = requirement.vehicle_type_id;
-    if (requirement.year) bikeFilters.year = requirement.year;
+    if (requirement.year) bikeFilters.min_year = requirement.year;
     if (requirement.min_price) bikeFilters.min_price = requirement.min_price;
     if (requirement.max_price) bikeFilters.max_price = requirement.max_price;
     if (requirement.min_km) bikeFilters.min_km = requirement.min_km;
@@ -902,7 +961,7 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
 
   if (requirement.brand_id) carFilters.brands = [requirement.brand_id];
   if (requirement.model_id) carFilters.models = [requirement.model_id];
-  if (requirement.year) carFilters.year = requirement.year;
+  if (requirement.year) carFilters.min_year = requirement.year;
   if (requirement.min_price) carFilters.min_price = requirement.min_price;
   if (requirement.max_price) carFilters.max_price = requirement.max_price;
   if (requirement.min_km) carFilters.min_km = requirement.min_km;
@@ -944,7 +1003,7 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
  * Checks if a newly posted Bike matches any active Buyer Requirements and creates notifications.
  */
 exports.checkBikeRequirementMatches = async (bike) => {
-  if (!bike) return [];
+  if (!bike || (bike.status && bike.status !== 'active')) return [];
   const activeReqs = await Requirement.findAll({
     where: {
       target_type: 'bike',
@@ -955,25 +1014,59 @@ exports.checkBikeRequirementMatches = async (bike) => {
     },
   });
 
+  if (!activeReqs.length) return [];
+
   const matchedUsers = [];
   const { Notification } = require('../models');
+  const pushNotificationService = require('./pushNotificationService');
+
   for (const req of activeReqs) {
     if (req.model_id && req.model_id !== bike.model_id) continue;
+    if (req.vehicle_type_id && bike.vehicle_type_id && req.vehicle_type_id !== bike.vehicle_type_id) continue;
+    if (req.vehicle_type_id && !bike.vehicle_type_id) continue;
     if (req.min_price && Number(bike.price) < Number(req.min_price)) continue;
     if (req.max_price && Number(bike.price) > Number(req.max_price)) continue;
     if (req.year && bike.year < req.year) continue;
+    if (req.min_km && bike.km_driven < req.min_km) continue;
     if (req.max_km && bike.km_driven > req.max_km) continue;
 
-    await Notification.create({
-      user_id: req.user_id,
-      requirement_id: req.id,
-      target_type: 'bike',
-      target_id: bike.id,
-      car_id: null,
-      type: 'requirement_match',
-      message: `A new bike matching your requirement (${bike.title || 'Bike'}) was listed at ₹${bike.price}.`,
+    // Deduplicate notification per buyer and bike
+    const existingNotification = await Notification.findOne({
+      where: {
+        user_id: req.user_id,
+        target_type: 'bike',
+        target_id: bike.id,
+        type: 'requirement_match',
+      },
     });
-    matchedUsers.push(req.user_id);
+
+    if (!existingNotification) {
+      const message = `A new bike matching your requirement (${bike.title || 'Bike'}) was listed at ₹${bike.price}.`;
+      await Notification.create({
+        user_id: req.user_id,
+        requirement_id: req.id,
+        target_type: 'bike',
+        target_id: bike.id,
+        car_id: null,
+        type: 'requirement_match',
+        message,
+      });
+
+      await pushNotificationService.sendPushToUser(
+        req.user_id,
+        'New Bike Match! 🏍️',
+        message,
+        {
+          bikeId: bike.id,
+          target_id: bike.id,
+          target_type: 'bike',
+          requirementId: req.id,
+          type: 'requirement_match',
+        }
+      ).catch(() => {});
+
+      matchedUsers.push(req.user_id);
+    }
   }
   return matchedUsers;
 };

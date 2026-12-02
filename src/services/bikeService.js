@@ -250,6 +250,8 @@ const transformBike = (bike, viewerUser = null) => {
   };
 
   const price = bJson.price !== null && bJson.price !== undefined ? Number(bJson.price) : null;
+  const mileageKmpl = bJson.mileage_kmpl !== null && bJson.mileage_kmpl !== undefined ? Number(bJson.mileage_kmpl) : null;
+  const engineCapacityCc = bJson.engine_capacity_cc !== null && bJson.engine_capacity_cc !== undefined ? Number(bJson.engine_capacity_cc) : null;
   const is_expired = bJson.created_at && (Date.now() - new Date(bJson.created_at).getTime()) > 90 * 24 * 60 * 60 * 1000;
 
   return {
@@ -260,6 +262,9 @@ const transformBike = (bike, viewerUser = null) => {
     brand_name: brandName,
     model_name: modelName,
     vehicle_type: vehicleTypeName,
+    body_type: bJson.body_type || bJson.bikeModel?.body_type || vehicleTypeName || null,
+    engine_capacity_cc: engineCapacityCc,
+    mileage_kmpl: mileageKmpl,
     price,
     price_negotiable: Boolean(bJson.price_negotiable),
     b2b_listing: Boolean(bJson.b2b_listing),
@@ -384,6 +389,13 @@ exports.createBike = async (userId, userRole, rawData, files) => {
         transaction,
       });
     }
+    if (!bikeModel && !isUuid(modelInput)) {
+      const { resolveModelId } = require('../utils/idResolver');
+      const resolvedId = await resolveModelId(String(modelInput).trim(), brand.id, mapped.body_type || 'Motorcycle', transaction);
+      if (resolvedId) {
+        bikeModel = await Model.findByPk(resolvedId, { transaction });
+      }
+    }
     if (!bikeModel) throw new AppError(`Invalid model for brand ${brand.name}: ${modelInput}`, 400);
 
     // 3. Optional Vehicle Type resolution
@@ -485,6 +497,9 @@ exports.createBike = async (userId, userRole, rawData, files) => {
       km_driven: mapped.km_driven,
       price: mapped.price,
       price_negotiable: mapped.price_negotiable || false,
+      engine_capacity_cc: mapped.engine_capacity_cc ?? null,
+      mileage_kmpl: mapped.mileage_kmpl ?? null,
+      body_type: mapped.body_type || bikeModel.body_type || null,
       b2b_listing,
       prior_appointments,
       insurance_type: mapped.insurance_type || 'Not Insured',
@@ -776,6 +791,10 @@ exports.getBikes = async (filters = {}, page = 1, limit = 20, sortBy = 'created_
     where.posted_by_type = filters.posted_by_type;
   }
 
+  if (filters.body_type && String(filters.body_type).trim() !== '') {
+    where.body_type = String(filters.body_type).trim();
+  }
+
   const rawB2b = filters.b2b_listing ?? filters.b2b ?? filters.b2bListing;
   if (rawB2b !== undefined && rawB2b !== '') {
     where.b2b_listing = rawB2b === true || rawB2b === 'true' || rawB2b === 1 || rawB2b === '1';
@@ -900,7 +919,8 @@ exports.updateBike = async (bikeId, userId, userRole, rawData, files) => {
     const updatePayload = {};
     const editableFields = [
       'title', 'year', 'fuel_type', 'ownership', 'km_driven', 'price',
-      'price_negotiable', 'b2b_listing', 'prior_appointments', 'insurance_type',
+      'price_negotiable', 'engine_capacity_cc', 'mileage_kmpl', 'body_type',
+      'b2b_listing', 'prior_appointments', 'insurance_type',
       'insurance_expiry_date', 'description', 'status', 'state_id', 'district_id', 'city_id',
     ];
     editableFields.forEach((f) => {
@@ -909,6 +929,28 @@ exports.updateBike = async (bikeId, userId, userRole, rawData, files) => {
 
     if (mapped.brand_id && isUuid(mapped.brand_id)) updatePayload.brand_id = mapped.brand_id;
     if (mapped.model_id && isUuid(mapped.model_id)) updatePayload.model_id = mapped.model_id;
+
+    // Resolve and update vehicle_type_id (supports UUID, slug, or name)
+    const rawVtInput = mapped.vehicle_type_id !== undefined ? mapped.vehicle_type_id : mapped.vehicle_type;
+    if (rawVtInput !== undefined) {
+      if (rawVtInput === '' || rawVtInput === null) {
+        updatePayload.vehicle_type_id = null;
+      } else if (isUuid(rawVtInput)) {
+        const vt = await CarType.findByPk(rawVtInput, { transaction });
+        if (vt) updatePayload.vehicle_type_id = vt.id;
+      } else {
+        const vt = await CarType.findOne({
+          where: {
+            [Op.or]: [
+              { slug: String(rawVtInput).toLowerCase().trim() },
+              { name: String(rawVtInput).trim() },
+            ],
+          },
+          transaction,
+        });
+        if (vt) updatePayload.vehicle_type_id = vt.id;
+      }
+    }
 
     if (files?.video?.[0]) {
       updatePayload.video_url = getFileUrl(files.video[0]);

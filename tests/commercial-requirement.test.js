@@ -32,7 +32,7 @@ describe('Commercial Vehicle Support for Buying Requirements Tests', () => {
     // Attributes
     const attrs = Requirement.rawAttributes;
     assert(attrs.target_type, 'Requirement should have target_type column');
-    assert.deepStrictEqual(attrs.target_type.values, ['car', 'commercial']);
+    assert.deepStrictEqual(attrs.target_type.values, ['car', 'commercial', 'bike']);
     assert.strictEqual(attrs.target_type.defaultValue, 'car');
 
     assert(attrs.vehicle_type_id, 'Requirement should have vehicle_type_id column');
