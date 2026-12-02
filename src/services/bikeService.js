@@ -1212,10 +1212,69 @@ exports.getSimilarRecommended = async (bikeId = null, limit = 4, viewerUserId = 
   return { similar, recommended };
 };
 
+const BIKE_BODY_TYPES = [
+  'Motorcycle',
+  'Scooter',
+  'Electric Two-Wheeler',
+  'Superbike',
+  'Adventure',
+  'Moped & Others',
+];
+
+const buildBikeModelWhere = (brandIds, bikeCatId) => {
+  const where = {
+    brandId: Array.isArray(brandIds) ? { [Op.in]: brandIds } : brandIds,
+    is_active: { [Op.ne]: false },
+  };
+  if (bikeCatId) {
+    where[Op.or] = [
+      { category_id: bikeCatId },
+      { body_type: { [Op.in]: BIKE_BODY_TYPES } },
+    ];
+  }
+  return where;
+};
+
+const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, bikeCatId) => {
+  if (!rawTypeIdentifier) {
+    const types = await CarType.findAll({
+      where: { is_active: true, category_id: bikeCatId },
+      attributes: ['id'],
+    });
+    return types.map((t) => t.id);
+  }
+
+  const trimmed = String(rawTypeIdentifier).trim();
+  const typeObj = await CarType.findOne({
+    where: isUuid(trimmed)
+      ? { id: trimmed, category_id: bikeCatId }
+      : { slug: trimmed.toLowerCase(), category_id: bikeCatId },
+    attributes: ['id'],
+  });
+  return typeObj ? [typeObj.id] : [];
+};
+
 /**
  * Catalog Helpers: Bike Types, Bike Brands, Bike Models
  */
-exports.getBikeVehicleTypesWithCounts = async () => {
+exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
+  const includeEmpty =
+    options.include_empty !== false &&
+    options.include_empty !== 'false' &&
+    options.includeEmpty !== false &&
+    options.includeEmpty !== 'false';
+  const includeBrands = options.include_brands === 'true' || options.include_brands === true || options.includeBrands === true;
+
+  const cacheKey = `bike:types:with_counts:empty=${includeEmpty}:brands=${includeBrands}`;
+  try {
+    if (redisClient && redisClient.isOpen) {
+      const cached = await redisClient.get(cacheKey);
+      if (cached) return JSON.parse(cached);
+    }
+  } catch (err) {
+    console.error('Redis get error in getBikeVehicleTypesWithCounts:', err);
+  }
+
   const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
   if (!bikeCat) return [];
 
@@ -1226,34 +1285,111 @@ exports.getBikeVehicleTypesWithCounts = async () => {
 
   const counts = await Bike.findAll({
     attributes: ['vehicle_type_id', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
-    where: { status: 'active' },
+    where: { status: 'active', deleted_at: null },
     group: ['vehicle_type_id'],
     raw: true,
   });
   const countMap = {};
-  counts.forEach((c) => { countMap[c.vehicle_type_id] = parseInt(c.count, 10) || 0; });
+  counts.forEach((c) => {
+    countMap[c.vehicle_type_id] = parseInt(c.count, 10) || 0;
+  });
 
-  return types.map((t) => ({
-    id: t.id,
-    name: t.name,
-    slug: t.slug,
-    icon_url: t.icon_url,
-    bike_count: countMap[t.id] || 0,
-  }));
+  let brandsPerTypeMap = {};
+  if (includeBrands && types.length > 0) {
+    const typeIds = types.map((t) => t.id);
+    const mappings = await BrandType.findAll({
+      where: { type_id: { [Op.in]: typeIds } },
+      attributes: ['type_id', 'brand_id'],
+      raw: true,
+    });
+    const brandIds = [...new Set(mappings.map((m) => m.brand_id))];
+    const brands = brandIds.length > 0
+      ? await Brand.findAll({
+          where: { id: { [Op.in]: brandIds }, is_active: true },
+          attributes: ['id', 'name', 'slug', 'logo'],
+          order: [['name', 'ASC']],
+        })
+      : [];
+    const brandMap = {};
+    brands.forEach((b) => {
+      brandMap[b.id] = {
+        id: b.id,
+        name: b.name,
+        slug: b.slug,
+        logo: b.logo || null,
+        logo_url: b.logo || b.logoUrl || null,
+      };
+    });
+    mappings.forEach((m) => {
+      if (brandMap[m.brand_id]) {
+        if (!brandsPerTypeMap[m.type_id]) brandsPerTypeMap[m.type_id] = [];
+        brandsPerTypeMap[m.type_id].push(brandMap[m.brand_id]);
+      }
+    });
+  }
+
+  let result = types.map((t) => {
+    const count = countMap[t.id] || 0;
+    const item = {
+      id: t.id,
+      name: t.name,
+      slug: t.slug,
+      icon_url: t.icon_url,
+      order: t.order !== undefined ? t.order : 999,
+      bike_count: count,
+      vehicles_count: count,
+    };
+    if (includeBrands) {
+      item.brands = brandsPerTypeMap[t.id] || [];
+    }
+    return item;
+  });
+
+  if (!includeEmpty) {
+    result = result.filter((t) => t.bike_count > 0);
+  }
+
+  result.sort((a, b) => {
+    if (b.bike_count !== a.bike_count) return b.bike_count - a.bike_count;
+    if (a.order !== b.order) return a.order - b.order;
+    return a.name.localeCompare(b.name);
+  });
+
+  try {
+    if (redisClient && redisClient.isOpen) {
+      await redisClient.setEx(cacheKey, 300, JSON.stringify(result));
+    }
+  } catch (err) {
+    console.error('Redis set error in getBikeVehicleTypesWithCounts:', err);
+  }
+
+  return result;
 };
 
 exports.getBikeBrandsWithCounts = async (options = {}) => {
+  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.type_id || null;
+  const includeEmpty =
+    options.include_empty !== false &&
+    options.include_empty !== 'false' &&
+    options.includeEmpty !== false &&
+    options.includeEmpty !== 'false';
+
+  const cacheKey = `bike:brands:with_counts:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
+  try {
+    if (redisClient && redisClient.isOpen) {
+      const cached = await redisClient.get(cacheKey);
+      if (cached) return JSON.parse(cached);
+    }
+  } catch (err) {
+    console.error('Redis get error in getBikeBrandsWithCounts:', err);
+  }
+
   const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
   if (!bikeCat) return [];
 
-  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || null;
-  let targetTypeIds = [];
-
-  if (vehicleTypeId) {
-    targetTypeIds = [vehicleTypeId];
-  } else {
-    const types = await CarType.findAll({ where: { is_active: true, category_id: bikeCat.id }, attributes: ['id'] });
-    targetTypeIds = types.map((t) => t.id);
+  const targetTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, bikeCat.id);
+  if (vehicleTypeId && targetTypeIds.length === 0) {
+    return [];
   }
 
   const mappedBrandTypes = targetTypeIds.length > 0
@@ -1261,9 +1397,15 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
     : [];
   const brandIdsSet = new Set(mappedBrandTypes.map((b) => b.brand_id));
 
+  // Scope bike count strictly by resolved vehicle type(s) when filtered
+  const bikeWhere = { status: 'active', deleted_at: null };
+  if (vehicleTypeId) {
+    bikeWhere.vehicle_type_id = targetTypeIds.length === 1 ? targetTypeIds[0] : { [Op.in]: targetTypeIds };
+  }
+
   const activeBikes = await Bike.findAll({
     attributes: ['brand_id', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
-    where: { status: 'active' },
+    where: bikeWhere,
     group: ['brand_id'],
     raw: true,
   });
@@ -1276,54 +1418,162 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
   const allBrandIds = Array.from(brandIdsSet);
   if (allBrandIds.length === 0) return [];
 
-  const brands = await Brand.findAll({
-    where: { id: allBrandIds, is_active: true },
-    order: [['name', 'ASC']],
+  const [brands, modelCounts] = await Promise.all([
+    Brand.findAll({
+      where: { id: allBrandIds, is_active: true },
+      order: [['name', 'ASC']],
+    }),
+    Model.findAll({
+      attributes: ['brandId', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
+      where: buildBikeModelWhere(allBrandIds, bikeCat.id),
+      group: ['brandId'],
+      raw: true,
+    }),
+  ]);
+
+  const modelCountMap = {};
+  modelCounts.forEach((m) => {
+    const bId = m.brandId || m.brand_id;
+    modelCountMap[bId] = parseInt(m.count, 10) || 0;
   });
 
-  return brands.map((b) => ({
-    id: b.id,
-    name: b.name,
-    slug: b.slug,
-    logo: b.logo || null,
-    logo_url: b.logo || b.logoUrl || null,
-    bike_count: countMap[b.id] || 0,
-  }));
+  let result = brands.map((b) => {
+    const bikeCount = countMap[b.id] || 0;
+    const modelCount = modelCountMap[b.id] || 0;
+    return {
+      id: b.id,
+      name: b.name,
+      slug: b.slug,
+      logo: b.logo || null,
+      logo_url: b.logo || b.logoUrl || null,
+      bike_count: bikeCount,
+      vehicles_count: bikeCount,
+      model_count: modelCount,
+      models_count: modelCount,
+    };
+  });
+
+  if (!includeEmpty) {
+    result = result.filter((b) => b.bike_count > 0);
+  }
+
+  result.sort((a, b) => (b.bike_count - a.bike_count) || a.name.localeCompare(b.name));
+
+  try {
+    if (redisClient && redisClient.isOpen) {
+      await redisClient.setEx(cacheKey, 300, JSON.stringify(result));
+    }
+  } catch (err) {
+    console.error('Redis set error in getBikeBrandsWithCounts:', err);
+  }
+
+  return result;
 };
 
-exports.getBikeModelsByBrand = async (brandIdentifier) => {
+exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
   const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
+  const rawIdent = String(brandIdentifier || '').trim();
   let brand = null;
 
-  if (isUuid(brandIdentifier)) {
-    brand = await Brand.findByPk(brandIdentifier);
+  if (isUuid(rawIdent)) {
+    brand = await Brand.findByPk(rawIdent);
+  } else if (/^\d+$/.test(rawIdent)) {
+    brand = await Brand.findOne({ where: { external_id: parseInt(rawIdent, 10) } });
   } else {
-    const clean = String(brandIdentifier).replace(/-/g, ' ').trim().toLowerCase();
+    const clean = rawIdent.replace(/-/g, ' ').trim().toLowerCase();
     brand = await Brand.findOne({
-      where: sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), clean),
+      where: {
+        [Op.or]: [
+          sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), clean),
+          { slug: rawIdent.toLowerCase() },
+        ],
+      },
     });
   }
 
   if (!brand) throw new AppError('Bike brand not found', 404);
 
-  const where = {
-    brandId: brand.id,
-    is_active: { [Op.ne]: false },
-  };
-  if (bikeCat) {
-    where[Op.or] = [
-      { category_id: bikeCat.id },
-      { body_type: { [Op.in]: ['Motorcycle', 'Scooter', 'Electric Two-Wheeler', 'Superbike', 'Adventure', 'Moped & Others'] } },
-    ];
+  const includeEmpty =
+    options.include_empty !== false &&
+    options.include_empty !== 'false' &&
+    options.includeEmpty !== false &&
+    options.includeEmpty !== 'false';
+  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.type_id || null;
+
+  const cacheKey = `bike:brand:${brand.id}:models:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
+  try {
+    if (redisClient && redisClient.isOpen) {
+      const cached = await redisClient.get(cacheKey);
+      if (cached) return JSON.parse(cached);
+    }
+  } catch (err) {
+    console.error('Redis get error in getBikeModelsByBrand:', err);
   }
 
-  const models = await Model.findAll({
-    where,
-    attributes: ['id', 'brandId', 'name', 'body_type', 'image_url', 'start_year', 'end_year'],
-    order: [['name', 'ASC']],
+  const where = buildBikeModelWhere(brand.id, bikeCat ? bikeCat.id : null);
+  const bikeCountWhere = {
+    status: 'active',
+    deleted_at: null,
+    brand_id: brand.id,
+  };
+
+  if (vehicleTypeId && bikeCat) {
+    const resolvedTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, bikeCat.id);
+    if (resolvedTypeIds.length === 0) {
+      return { brand: { id: brand.id, name: brand.name, slug: brand.slug }, models: [] };
+    }
+    bikeCountWhere.vehicle_type_id = resolvedTypeIds.length === 1 ? resolvedTypeIds[0] : { [Op.in]: resolvedTypeIds };
+  }
+
+  const [models, activeBikeCounts] = await Promise.all([
+    Model.findAll({
+      where,
+      attributes: ['id', 'brandId', 'name', 'body_type', 'image_url', 'start_year', 'end_year'],
+      order: [['name', 'ASC']],
+    }),
+    Bike.findAll({
+      attributes: ['model_id', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
+      where: bikeCountWhere,
+      group: ['model_id'],
+      raw: true,
+    }),
+  ]);
+
+  const countMap = {};
+  activeBikeCounts.forEach((row) => {
+    countMap[row.model_id] = parseInt(row.count, 10) || 0;
   });
 
-  return { brand: { id: brand.id, name: brand.name, slug: brand.slug }, models };
+  let formattedModels = models.map((m) => {
+    const json = m.toJSON();
+    const bikeCount = countMap[json.id] || 0;
+    return {
+      ...json,
+      bike_count: bikeCount,
+      vehicles_count: bikeCount,
+    };
+  });
+
+  if (!includeEmpty) {
+    formattedModels = formattedModels.filter((m) => m.bike_count > 0);
+  }
+
+  formattedModels.sort((a, b) => (b.bike_count - a.bike_count) || a.name.localeCompare(b.name));
+
+  const payload = {
+    brand: { id: brand.id, name: brand.name, slug: brand.slug },
+    models: formattedModels,
+  };
+
+  try {
+    if (redisClient && redisClient.isOpen) {
+      await redisClient.setEx(cacheKey, 300, JSON.stringify(payload));
+    }
+  } catch (err) {
+    console.error('Redis set error in getBikeModelsByBrand:', err);
+  }
+
+  return payload;
 };
 
 /**

@@ -197,20 +197,20 @@ exports.enquire = catchAsync(async (req, res) => {
 });
 
 exports.getBikeTypes = catchAsync(async (req, res) => {
-  const types = await bikeService.getBikeVehicleTypesWithCounts();
+  const types = await bikeService.getBikeVehicleTypesWithCounts(req.query);
   res.status(200).json({ status: 'success', data: types });
 });
 
 exports.getBikeBrands = catchAsync(async (req, res) => {
   const brands = await bikeService.getBikeBrandsWithCounts({
     ...req.query,
-    vehicle_type_id: req.params.vehicleTypeId || req.params.typeId || req.query.vehicle_type_id,
+    vehicle_type_id: req.params.vehicleTypeId || req.params.typeId || req.query.vehicle_type_id || req.query.vehicleTypeId || req.query.type_id,
   });
   res.status(200).json({ status: 'success', data: brands });
 });
 
 exports.getBikeModels = catchAsync(async (req, res) => {
-  const result = await bikeService.getBikeModelsByBrand(req.params.brandId);
+  const result = await bikeService.getBikeModelsByBrand(req.params.brandId, req.query);
   res.status(200).json({
     status: 'success',
     data: result.models,

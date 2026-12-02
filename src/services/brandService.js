@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op } = require('sequelize');
-const { Brand, VehicleType, BrandType, Car } = require('../models');
+const { Brand, VehicleType, BrandType, Car, Model, Category } = require('../models');
 const { AppError } = require('../utils/errorHandler');
 const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
@@ -118,10 +118,10 @@ function formatBrand(brand, isAdmin = false) {
 }
 
 /**
- * Get brands with active car counts (for catalog browse)
+ * Get brands with active car counts & model counts (for catalog browse)
  */
 exports.getBrandsWithCarCounts = async () => {
-  const cacheKey = 'brands:with_counts';
+  const cacheKey = 'brands:with_counts:v2';
   try {
     if (redisClient && redisClient.isOpen) {
       const cached = await redisClient.get(cacheKey);
@@ -131,36 +131,66 @@ exports.getBrandsWithCarCounts = async () => {
     logger.warn(`Redis get error: ${e.message}`);
   }
 
-  const brands = await Brand.findAll({
-    where: { is_active: true },
-    include: [
-      {
-        model: VehicleType,
-        as: 'brandTypes',
-        attributes: ['id', 'name', 'slug'],
-        through: { attributes: [] },
-        required: false,
-      },
-    ],
-    order: [['name', 'ASC']],
-  });
+  const [brands, counts, bikeCat] = await Promise.all([
+    Brand.findAll({
+      where: { is_active: true },
+      include: [
+        {
+          model: VehicleType,
+          as: 'brandTypes',
+          attributes: ['id', 'name', 'slug'],
+          through: { attributes: [] },
+          required: false,
+        },
+      ],
+      order: [['name', 'ASC']],
+    }),
+    Car.findAll({
+      attributes: [
+        'brand_id',
+        [sequelize.fn('COUNT', sequelize.col('id')), 'count'],
+      ],
+      where: { status: 'active' },
+      group: ['brand_id'],
+    }),
+    Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] }),
+  ]);
 
-  const counts = await Car.findAll({
+  const modelWhere = { is_active: { [Op.ne]: false } };
+  if (bikeCat) {
+    modelWhere[Op.or] = [
+      { category_id: null },
+      { category_id: { [Op.ne]: bikeCat.id } },
+    ];
+  }
+  const modelCounts = await Model.findAll({
     attributes: [
-      'brand_id',
-      [sequelize.fn('COUNT', sequelize.col('id')), 'count']
+      'brandId',
+      [sequelize.fn('COUNT', sequelize.col('id')), 'count'],
     ],
-    where: { status: 'active' },
-    group: ['brand_id']
+    where: modelWhere,
+    group: ['brandId'],
+    raw: true,
   });
 
   const countMap = {};
   counts.forEach(c => { countMap[c.brand_id] = parseInt(c.get('count'), 10); });
 
-  const result = brands.map(b => ({
-    ...formatBrand(b, false),
-    car_count: countMap[b.id] || 0,
-  }));
+  const modelCountMap = {};
+  modelCounts.forEach(m => {
+    const bId = m.brandId || m.brand_id;
+    modelCountMap[bId] = parseInt(m.count, 10) || 0;
+  });
+
+  const result = brands.map(b => {
+    const modelCount = modelCountMap[b.id] || 0;
+    return {
+      ...formatBrand(b, false),
+      car_count: countMap[b.id] || 0,
+      model_count: modelCount,
+      models_count: modelCount,
+    };
+  });
 
   try {
     if (redisClient && redisClient.isOpen) {
