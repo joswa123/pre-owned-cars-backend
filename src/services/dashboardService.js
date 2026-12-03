@@ -1,4 +1,4 @@
-const { Car, Lead, Requirement, CommercialVehicle, Bike } = require('../models');
+const { Car, Lead, Requirement, CommercialVehicle, Bike, Category, CarType } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
@@ -36,12 +36,17 @@ const CATEGORY_REGISTRY = {
   },
 };
 
+const SCOOTER_ALIASES = ['scooter', 'scooters', 'scooty'];
+
 const ALIAS_TO_CATEGORY = Object.values(CATEGORY_REGISTRY).reduce((acc, cfg) => {
   cfg.aliases.forEach((alias) => {
     acc[alias] = cfg.key;
   });
   return acc;
-}, {});
+}, SCOOTER_ALIASES.reduce((acc, alias) => {
+  acc[alias] = 'scooter';
+  return acc;
+}, {}));
 
 const isTruthyQueryFlag = (val) => {
   if (val === '' || val === true || val === 1) return true;
@@ -219,9 +224,122 @@ const formatSingleCategoryResponse = (categoryKey, categoryBlock, requestedRole)
   };
 };
 
+const resolveScooterTypeIds = async () => {
+  const scootyCat = await Category.findOne({ where: { slug: 'scooty' }, attributes: ['id'] });
+  if (!scootyCat) return [];
+  const types = await CarType.findAll({
+    where: { is_active: true, category_id: scootyCat.id },
+    attributes: ['id'],
+    raw: true,
+  });
+  return types.map((t) => t.id);
+};
+
+const getScooterDashboardSummary = async (userId, requestedRole) => {
+  const typeIds = await resolveScooterTypeIds();
+  const inv = createEmptyInventoryCounts();
+  const scooterBlock = createEmptyCategoryBlock(inv);
+
+  if (typeIds.length > 0) {
+    const typeFilter = typeIds.length === 1 ? typeIds[0] : { [Op.in]: typeIds };
+
+    try {
+      await Requirement.update(
+        { status: 'expired' },
+        {
+          where: {
+            user_id: userId,
+            status: 'active',
+            target_type: 'bike',
+            vehicle_type_id: typeFilter,
+            expiry_date: { [Op.lt]: new Date() },
+          },
+        }
+      );
+    } catch (expErr) {
+      console.error('Scooter requirement auto-expiry error in getDashboardSummary:', expErr);
+    }
+
+    const bikeModel = CATEGORY_REGISTRY.bike.getModel();
+    const scooterLeadInclude = [{
+      model: bikeModel,
+      as: 'bike',
+      attributes: ['id', 'status', 'deleted_at', 'vehicle_type_id'],
+      where: { vehicle_type_id: typeFilter },
+      required: true,
+    }];
+
+    const [inventoryRows, sellerLeads, buyerLeads, requirementCounts] = await Promise.all([
+      bikeModel.findAll({
+        where: { user_id: userId, vehicle_type_id: typeFilter },
+        attributes: ['status', [sequelize.fn('COUNT', sequelize.col('status')), 'count']],
+        group: ['status'],
+        raw: true,
+      }),
+      Lead.findAll({
+        where: { seller_id: userId, target_type: 'bike' },
+        attributes: ['id', 'source', 'target_type', 'target_id'],
+        include: scooterLeadInclude,
+        raw: false,
+      }),
+      Lead.findAll({
+        where: { buyer_id: userId, target_type: 'bike' },
+        attributes: ['id', 'source', 'target_type', 'target_id'],
+        include: scooterLeadInclude,
+        raw: false,
+      }),
+      Requirement.findAll({
+        where: { user_id: userId, target_type: 'bike', vehicle_type_id: typeFilter },
+        attributes: ['status', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        group: ['status'],
+        raw: true,
+      }),
+    ]);
+
+    populateInventoryCounts(inventoryRows, inv);
+
+    const accumulateLeads = (rows, target) => {
+      rows.forEach((l) => {
+        const source = (l.source || 'message').trim().toLowerCase();
+        target.total += 1;
+        target.by_source[source] = (target.by_source[source] || 0) + 1;
+        const veh = l.bike;
+        if (!veh || veh.status === 'deleted' || veh.deleted_at !== null) {
+          target.deleted_inventory += 1;
+        } else {
+          target.active_inventory += 1;
+        }
+      });
+    };
+
+    accumulateLeads(sellerLeads, scooterBlock.seller.leads_received);
+    accumulateLeads(buyerLeads, scooterBlock.buyer.enquiries_sent);
+
+    requirementCounts.forEach((row) => {
+      const status = (row.status || 'active').trim().toLowerCase();
+      const count = parseInt(row.count, 10) || 0;
+      const reqTarget = scooterBlock.buyer.requirements;
+      if (status === 'active') {
+        reqTarget.active += count;
+        reqTarget.total += count;
+      } else if (status === 'expired') {
+        reqTarget.expired += count;
+        reqTarget.total += count;
+      } else if (status === 'bought') {
+        reqTarget.bought += count;
+        reqTarget.total += count;
+      } else if (status === 'deleted') {
+        reqTarget.deleted += count;
+      }
+    });
+  }
+
+  return formatSingleCategoryResponse('scooter', scooterBlock, requestedRole);
+};
+
 /**
  * Get dashboard summary metrics for an authenticated user (customer or dealer).
- * Supports category filtering (?category=bikes|cars|commercial or ?bikes|?cars|?commercial)
+ * Supports category filtering (?category=bikes|cars|commercial|scooters or ?bikes|?cars|?commercial|?scooters)
  * so only the requested vertical is queried and returned.
  *
  * @param {string} userId
@@ -244,6 +362,18 @@ exports.getDashboardSummary = async (userId, role, options = {}) => {
     } catch (err) {
       console.error('Redis cache get error in getDashboardSummary:', err);
     }
+  }
+
+  if (requestedCategory === 'scooter') {
+    const scooterPayload = await getScooterDashboardSummary(userId, requestedRole);
+    if (redisClient.isOpen) {
+      try {
+        await redisClient.setEx(cacheKey, CACHE_TTL, JSON.stringify(scooterPayload));
+      } catch (err) {
+        console.error('Redis cache set error in getDashboardSummary:', err);
+      }
+    }
+    return scooterPayload;
   }
 
   const allCategoryKeys = Object.keys(CATEGORY_REGISTRY);

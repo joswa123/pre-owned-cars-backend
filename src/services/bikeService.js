@@ -65,6 +65,8 @@ const invalidateBikeCaches = async (bikeId = null, userId = null) => {
     }
     await clearCachePattern('bike:*');
     await clearCachePattern('bikes:*');
+    await clearCachePattern('scooter:*');
+    await clearCachePattern('scooters:*');
     await clearCachePattern('seller:*');
     await clearCachePattern('similar:bike:*');
     await clearCachePattern('recommended:bike:*');
@@ -74,6 +76,10 @@ const invalidateBikeCaches = async (bikeId = null, userId = null) => {
     const { clearCache: clearHttpCache } = require('../middlewares/cacheMiddleware');
     await clearHttpCache('/api/v1/bikes');
     await clearHttpCache('/api/bikes');
+    await clearHttpCache('/api/v1/scooters');
+    await clearHttpCache('/api/scooters');
+    await clearHttpCache('/api/v1/scooty');
+    await clearHttpCache('/api/scooty');
     await clearHttpCache('/api/v1/search');
 
     if (userId) {
@@ -87,6 +93,55 @@ const invalidateBikeCaches = async (bikeId = null, userId = null) => {
 
 const isUuid = (val) => {
   return typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val);
+};
+
+const SCOOTER_BODY_TYPES = ['Scooter', 'Petrol Scooter', 'Electric Scooter', 'Maxi Scooter'];
+const BIKE_BODY_TYPES = ['Motorcycle', 'Scooter', 'Electric Two-Wheeler', 'Superbike', 'Adventure', 'Moped & Others'];
+
+const resolveCategoryScopeConfig = (categorySlug = 'bike') => {
+  const lower = String(categorySlug || 'bike').trim().toLowerCase();
+  if (lower === 'scooty' || lower === 'scooter' || lower === 'scooters') {
+    return {
+      categorySlug: 'scooty',
+      entityLabel: 'Scooter',
+      cachePrefix: 'scooter',
+      bodyTypes: SCOOTER_BODY_TYPES,
+    };
+  }
+  return {
+    categorySlug: 'bike',
+    entityLabel: 'Bike',
+    cachePrefix: 'bike',
+    bodyTypes: BIKE_BODY_TYPES,
+  };
+};
+
+const getCategoryAndTypeIds = async (categorySlug = 'bike', transaction = null) => {
+  const cfg = resolveCategoryScopeConfig(categorySlug);
+  const category = await Category.findOne({
+    where: { slug: cfg.categorySlug },
+    attributes: ['id', 'name', 'slug'],
+    ...(transaction ? { transaction } : {}),
+  });
+  if (!category) return { cfg, category: null, typeIds: [], types: [] };
+  const types = await CarType.findAll({
+    where: { is_active: true, category_id: category.id },
+    attributes: ['id', 'name', 'slug', 'order'],
+    order: [['order', 'ASC'], ['name', 'ASC']],
+    ...(transaction ? { transaction } : {}),
+  });
+  return { cfg, category, types, typeIds: types.map((t) => t.id) };
+};
+
+const assertCategoryAccess = async (bike, options = {}) => {
+  if (!bike) return;
+  const cfg = resolveCategoryScopeConfig(options?.categorySlug);
+  if (options?.categorySlug && cfg.categorySlug === 'scooty') {
+    const { typeIds } = await getCategoryAndTypeIds('scooty');
+    if (!bike.vehicle_type_id || !typeIds.includes(bike.vehicle_type_id)) {
+      throw new AppError('Scooter listing not found', 404);
+    }
+  }
 };
 
 const sellerInclude = {
@@ -343,11 +398,13 @@ const enrichBikesMetadata = async (bikes, viewerUserId = null) => {
 };
 
 /**
- * Create a Bike Listing (up to 12 photos)
+ * Create a Bike / Scooter Listing (up to 12 photos)
  */
-exports.createBike = async (userId, userRole, rawData, files) => {
+exports.createBike = async (userId, userRole, rawData, files, options = {}) => {
   const transaction = await sequelize.transaction();
   const createdUploads = [];
+  const scopeCfg = resolveCategoryScopeConfig(options?.categorySlug || rawData?.category || rawData?.category_slug || 'bike');
+  const isScooter = scopeCfg.categorySlug === 'scooty';
 
   try {
     const user = await User.findByPk(userId, { transaction });
@@ -391,37 +448,53 @@ exports.createBike = async (userId, userRole, rawData, files) => {
     }
     if (!bikeModel && !isUuid(modelInput)) {
       const { resolveModelId } = require('../utils/idResolver');
-      const resolvedId = await resolveModelId(String(modelInput).trim(), brand.id, mapped.body_type || 'Motorcycle', transaction);
+      const resolvedId = await resolveModelId(
+        String(modelInput).trim(),
+        brand.id,
+        mapped.body_type || (isScooter ? 'Scooter' : 'Motorcycle'),
+        transaction
+      );
       if (resolvedId) {
         bikeModel = await Model.findByPk(resolvedId, { transaction });
       }
     }
     if (!bikeModel) throw new AppError(`Invalid model for brand ${brand.name}: ${modelInput}`, 400);
 
-    // 3. Optional Vehicle Type resolution
+    // 3. Vehicle Type resolution scoped by Bike vs Scooty category
+    const { category: scopedCat, types: scopedTypes } = await getCategoryAndTypeIds(scopeCfg.categorySlug, transaction);
     let vehicleTypeId = mapped.vehicle_type_id || null;
-    if (vehicleTypeId && !isUuid(vehicleTypeId)) {
+    if (vehicleTypeId) {
+      const rawVt = String(vehicleTypeId).trim();
       const vt = await CarType.findOne({
         where: {
-          [Op.or]: [
-            { slug: String(vehicleTypeId).toLowerCase().trim() },
-            { name: String(vehicleTypeId).trim() },
-          ],
+          ...(isUuid(rawVt)
+            ? { id: rawVt }
+            : {
+                [Op.or]: [
+                  { slug: rawVt.toLowerCase() },
+                  sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), rawVt.toLowerCase()),
+                ],
+              }),
+          ...(isScooter && scopedCat ? { category_id: scopedCat.id } : {}),
         },
         transaction,
       });
+      if (isScooter && !vt) {
+        throw new AppError(`Invalid scooter vehicle type: ${rawVt}`, 400);
+      }
       vehicleTypeId = vt ? vt.id : null;
-    } else if (!vehicleTypeId) {
-      const bikeCat = await Category.findOne({ where: { slug: 'bike' }, transaction });
-      if (bikeCat) {
-        const defaultType = await CarType.findOne({
-          where: {
-            category_id: bikeCat.id,
-            ...(bikeModel.body_type ? { name: { [Op.like]: `%${bikeModel.body_type}%` } } : {}),
-          },
-          transaction,
-        }) || await CarType.findOne({ where: { category_id: bikeCat.id }, order: [['order', 'ASC']], transaction });
-        if (defaultType) vehicleTypeId = defaultType.id;
+    } else if (scopedTypes.length > 0) {
+      if (isScooter) {
+        const fuelIsElectric = String(mapped.fuel_type || '').toLowerCase() === 'electric';
+        const isMaxi = String(mapped.body_type || bikeModel.body_type || '').toLowerCase().includes('maxi');
+        const preferredSlug = fuelIsElectric ? 'electric-scooters' : (isMaxi ? 'maxi-scooters' : 'petrol-scooters');
+        const preferred = scopedTypes.find((t) => t.slug === preferredSlug) || scopedTypes[0];
+        vehicleTypeId = preferred ? preferred.id : null;
+      } else {
+        const matchType = bikeModel.body_type
+          ? scopedTypes.find((t) => t.name.toLowerCase().includes(bikeModel.body_type.toLowerCase()))
+          : null;
+        vehicleTypeId = (matchType || scopedTypes[0]).id;
       }
     }
 
@@ -499,7 +572,7 @@ exports.createBike = async (userId, userRole, rawData, files) => {
       price_negotiable: mapped.price_negotiable || false,
       engine_capacity_cc: mapped.engine_capacity_cc ?? null,
       mileage_kmpl: mapped.mileage_kmpl ?? null,
-      body_type: mapped.body_type || bikeModel.body_type || null,
+      body_type: mapped.body_type || bikeModel.body_type || (isScooter ? 'Scooter' : null),
       b2b_listing,
       prior_appointments,
       insurance_type: mapped.insurance_type || 'Not Insured',
@@ -693,15 +766,45 @@ exports.getBikes = async (filters = {}, page = 1, limit = 20, sortBy = 'created_
     }
   }
 
-  // Filter by Vehicle Type
+  // Filter by Vehicle Type & Category Scope (bike vs scooty)
+  const rawCategoryScope = filters.categorySlug || filters.category_slug || null;
+  let explicitVtId = null;
   if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
     const rawVt = String(filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType).trim();
     if (isUuid(rawVt)) {
-      where.vehicle_type_id = rawVt;
+      explicitVtId = rawVt;
     } else {
       const vt = await CarType.findOne({ where: { [Op.or]: [{ slug: rawVt.toLowerCase() }, { name: rawVt }] }, attributes: ['id'] });
-      where.vehicle_type_id = vt ? vt.id : null;
+      explicitVtId = vt ? vt.id : null;
     }
+  }
+
+  if (rawCategoryScope) {
+    const scopeCfg = resolveCategoryScopeConfig(rawCategoryScope);
+    if (scopeCfg.categorySlug === 'scooty') {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
+        where.vehicle_type_id = explicitVtId && scootyTypeIds.includes(explicitVtId) ? explicitVtId : null;
+      } else {
+        where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
+      }
+    } else if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
+      where.vehicle_type_id = explicitVtId;
+    } else {
+      // Exclude Scooty-category listings when querying /api/v1/bikes
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      if (scootyTypeIds.length > 0) {
+        where[Op.and] = where[Op.and] || [];
+        where[Op.and].push({
+          [Op.or]: [
+            { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+            { vehicle_type_id: { [Op.is]: null } },
+          ],
+        });
+      }
+    }
+  } else if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
+    where.vehicle_type_id = explicitVtId;
   }
 
   // Fuel Type
@@ -847,15 +950,17 @@ exports.getBikes = async (filters = {}, page = 1, limit = 20, sortBy = 'created_
 };
 
 /**
- * Get Single Bike by ID or Slug
+ * Get Single Bike / Scooter by ID or Slug
  */
-exports.getBikeById = async (idOrSlug, viewerUser = null) => {
+exports.getBikeById = async (idOrSlug, viewerUser = null, options = {}) => {
   const where = isUuid(idOrSlug) ? { id: idOrSlug } : { slug: idOrSlug };
   const bike = await Bike.findOne({
     where,
     include: bikeIncludeList,
   });
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
 
   const formatted = transformBike(bike, viewerUser);
   const enriched = await enrichBikesMetadata([formatted], viewerUser?.id || null);
@@ -863,9 +968,9 @@ exports.getBikeById = async (idOrSlug, viewerUser = null) => {
 };
 
 /**
- * Get Seller's Own Bikes
+ * Get Seller's Own Bikes / Scooters
  */
-exports.getSellerBikes = async (sellerId, query = {}, viewerUser = null) => {
+exports.getSellerBikes = async (sellerId, query = {}, viewerUser = null, options = {}) => {
   const pageNum = Math.max(parseInt(query.page, 10) || 1, 1);
   const limitNum = Math.min(Math.max(parseInt(query.limit, 10) || 20, 1), 100);
   const offset = (pageNum - 1) * limitNum;
@@ -875,6 +980,26 @@ exports.getSellerBikes = async (sellerId, query = {}, viewerUser = null) => {
     where.status = String(query.status).toLowerCase();
   } else {
     where.status = { [Op.ne]: 'deleted' };
+  }
+
+  const rawCategoryScope = options?.categorySlug || query.categorySlug || null;
+  if (rawCategoryScope) {
+    const scopeCfg = resolveCategoryScopeConfig(rawCategoryScope);
+    if (scopeCfg.categorySlug === 'scooty') {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
+    } else if (scopeCfg.categorySlug === 'bike') {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      if (scootyTypeIds.length > 0) {
+        where[Op.and] = where[Op.and] || [];
+        where[Op.and].push({
+          [Op.or]: [
+            { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+            { vehicle_type_id: { [Op.is]: null } },
+          ],
+        });
+      }
+    }
   }
 
   const { count, rows } = await Bike.unscoped().findAndCountAll({
@@ -902,14 +1027,16 @@ exports.getSellerBikes = async (sellerId, query = {}, viewerUser = null) => {
 };
 
 /**
- * Update Bike Listing
+ * Update Bike / Scooter Listing
  */
-exports.updateBike = async (bikeId, userId, userRole, rawData, files) => {
+exports.updateBike = async (bikeId, userId, userRole, rawData, files, options = {}) => {
   const bike = await Bike.findByPk(bikeId, { include: [{ model: BikeImage, as: 'images' }] });
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const scopeCfg = resolveCategoryScopeConfig(options?.categorySlug);
+  if (!bike) throw new AppError(`${scopeCfg.entityLabel} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
 
   if (bike.user_id !== userId && userRole !== 'admin') {
-    throw new AppError('You are not authorized to update this bike listing', 403);
+    throw new AppError(`You are not authorized to update this ${scopeCfg.entityLabel.toLowerCase()} listing`, 403);
   }
 
   const mapped = mapToBikeDbValues(rawData);
@@ -1017,44 +1144,50 @@ exports.updateBike = async (bikeId, userId, userRole, rawData, files) => {
     await transaction.commit();
     await invalidateBikeCaches(bike.id, bike.user_id);
 
-    return await exports.getBikeById(bike.id, { id: userId, role: userRole });
+    return await exports.getBikeById(bike.id, { id: userId, role: userRole }, options);
   } catch (error) {
     await transaction.rollback();
     throw error;
   }
 };
 
-exports.markAsSold = async (bikeId, userId, userRole) => {
+exports.markAsSold = async (bikeId, userId, userRole, options = {}) => {
   const bike = await Bike.findByPk(bikeId);
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') {
-    throw new AppError('Unauthorized to mark this bike as sold', 403);
+    throw new AppError(`Unauthorized to mark this ${label.toLowerCase()} as sold`, 403);
   }
   await bike.update({ status: 'sold' });
   await invalidateBikeCaches(bike.id, bike.user_id);
-  return await exports.getBikeById(bike.id, { id: userId, role: userRole });
+  return await exports.getBikeById(bike.id, { id: userId, role: userRole }, options);
 };
 
-exports.deleteBike = async (bikeId, userId, userRole) => {
+exports.deleteBike = async (bikeId, userId, userRole, options = {}) => {
   const bike = await Bike.findByPk(bikeId);
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') {
-    throw new AppError('Unauthorized to delete this bike listing', 403);
+    throw new AppError(`Unauthorized to delete this ${label.toLowerCase()} listing`, 403);
   }
   await bike.update({ status: 'deleted' });
   await bike.destroy(); // paranoid soft-delete
   await invalidateBikeCaches(bike.id, bike.user_id);
-  return { success: true, message: 'Bike listing deleted successfully.' };
+  return { success: true, message: `${label} listing deleted successfully.` };
 };
 
 /**
  * Image Management
  */
-exports.addImages = async (bikeId, userId, userRole, files, body) => {
+exports.addImages = async (bikeId, userId, userRole, files, body, options = {}) => {
   const bike = await Bike.findByPk(bikeId, { include: [{ model: BikeImage, as: 'images' }] });
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') {
-    throw new AppError('Unauthorized to modify bike images', 403);
+    throw new AppError(`Unauthorized to modify ${label.toLowerCase()} images`, 403);
   }
 
   const incoming = [];
@@ -1095,15 +1228,17 @@ exports.addImages = async (bikeId, userId, userRole, files, body) => {
   return created;
 };
 
-exports.deleteImage = async (bikeId, imageId, userId, userRole) => {
+exports.deleteImage = async (bikeId, imageId, userId, userRole, options = {}) => {
   const bike = await Bike.findByPk(bikeId, { include: [{ model: BikeImage, as: 'images' }] });
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') {
-    throw new AppError('Unauthorized to delete bike image', 403);
+    throw new AppError(`Unauthorized to delete ${label.toLowerCase()} image`, 403);
   }
 
   const target = bike.images?.find((img) => img.id === imageId);
-  if (!target) throw new AppError('Image not found on this bike listing', 404);
+  if (!target) throw new AppError(`Image not found on this ${label.toLowerCase()} listing`, 404);
   if ((bike.images?.length || 0) <= 1) {
     throw new AppError('Cannot delete the only remaining image on a listing.', 400);
   }
@@ -1123,15 +1258,17 @@ exports.deleteImage = async (bikeId, imageId, userId, userRole) => {
   return { success: true, message: 'Image deleted.' };
 };
 
-exports.setPrimaryImage = async (bikeId, imageId, userId, userRole) => {
+exports.setPrimaryImage = async (bikeId, imageId, userId, userRole, options = {}) => {
   const bike = await Bike.findByPk(bikeId, { include: [{ model: BikeImage, as: 'images' }] });
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') {
     throw new AppError('Unauthorized to modify primary image', 403);
   }
 
   const target = bike.images?.find((img) => img.id === imageId);
-  if (!target) throw new AppError('Image not found on this bike listing', 404);
+  if (!target) throw new AppError(`Image not found on this ${label.toLowerCase()} listing`, 404);
 
   await BikeImage.update({ is_primary: false }, { where: { bike_id: bike.id } });
   await target.update({ is_primary: true });
@@ -1139,9 +1276,11 @@ exports.setPrimaryImage = async (bikeId, imageId, userId, userRole) => {
   return { success: true, message: 'Primary image updated.' };
 };
 
-exports.uploadVideo = async (bikeId, userId, userRole, file) => {
+exports.uploadVideo = async (bikeId, userId, userRole, file, options = {}) => {
   const bike = await Bike.findByPk(bikeId);
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') throw new AppError('Unauthorized', 403);
   const url = getFileUrl(file);
   if (!url) throw new AppError('Invalid video upload', 400);
@@ -1150,9 +1289,11 @@ exports.uploadVideo = async (bikeId, userId, userRole, file) => {
   return { video_url: url };
 };
 
-exports.uploadAudio = async (bikeId, userId, userRole, file) => {
+exports.uploadAudio = async (bikeId, userId, userRole, file, options = {}) => {
   const bike = await Bike.findByPk(bikeId);
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
   if (bike.user_id !== userId && userRole !== 'admin') throw new AppError('Unauthorized', 403);
   const url = getFileUrl(file);
   if (!url) throw new AppError('Invalid audio upload', 400);
@@ -1162,24 +1303,41 @@ exports.uploadAudio = async (bikeId, userId, userRole, file) => {
 };
 
 /**
- * Similar & Recommended Bikes
+ * Similar & Recommended Bikes / Scooters
  */
-exports.getSimilarBikes = async (bikeId, limit = 4, viewerUserId = null) => {
+exports.getSimilarBikes = async (bikeId, limit = 4, viewerUserId = null, options = {}) => {
   const refBike = await Bike.findByPk(bikeId);
-  if (!refBike) throw new AppError('Bike not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!refBike) throw new AppError(`${label} not found`, 404);
+  await assertCategoryAccess(refBike, options);
 
   const minP = Number(refBike.price) * 0.7;
   const maxP = Number(refBike.price) * 1.3;
 
+  const where = {
+    id: { [Op.ne]: refBike.id },
+    status: 'active',
+    [Op.or]: [
+      { brand_id: refBike.brand_id },
+      { price: { [Op.between]: [minP, maxP] } },
+    ],
+  };
+
+  if (options?.categorySlug) {
+    const scopeCfg = resolveCategoryScopeConfig(options.categorySlug);
+    if (scopeCfg.categorySlug === 'scooty') {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
+    } else {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      if (scootyTypeIds.length > 0) {
+        where.vehicle_type_id = { [Op.or]: [{ [Op.notIn]: scootyTypeIds }, { [Op.is]: null }] };
+      }
+    }
+  }
+
   const rows = await Bike.findAll({
-    where: {
-      id: { [Op.ne]: refBike.id },
-      status: 'active',
-      [Op.or]: [
-        { brand_id: refBike.brand_id },
-        { price: { [Op.between]: [minP, maxP] } },
-      ],
-    },
+    where,
     include: bikeIncludeList,
     order: [['created_at', 'DESC']],
     limit: parseInt(limit, 10) || 4,
@@ -1189,9 +1347,22 @@ exports.getSimilarBikes = async (bikeId, limit = 4, viewerUserId = null) => {
   return await enrichBikesMetadata(formatted, viewerUserId);
 };
 
-exports.getRecommendedBikes = async (excludeBikeId = null, limit = 4, viewerUserId = null) => {
+exports.getRecommendedBikes = async (excludeBikeId = null, limit = 4, viewerUserId = null, options = {}) => {
   const where = { status: 'active' };
   if (excludeBikeId) where.id = { [Op.ne]: excludeBikeId };
+
+  if (options?.categorySlug) {
+    const scopeCfg = resolveCategoryScopeConfig(options.categorySlug);
+    if (scopeCfg.categorySlug === 'scooty') {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
+    } else {
+      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+      if (scootyTypeIds.length > 0) {
+        where.vehicle_type_id = { [Op.or]: [{ [Op.notIn]: scootyTypeIds }, { [Op.is]: null }] };
+      }
+    }
+  }
 
   const rows = await Bike.findAll({
     where,
@@ -1204,41 +1375,32 @@ exports.getRecommendedBikes = async (excludeBikeId = null, limit = 4, viewerUser
   return await enrichBikesMetadata(formatted, viewerUserId);
 };
 
-exports.getSimilarRecommended = async (bikeId = null, limit = 4, viewerUserId = null) => {
+exports.getSimilarRecommended = async (bikeId = null, limit = 4, viewerUserId = null, options = {}) => {
   const [similar, recommended] = await Promise.all([
-    bikeId ? exports.getSimilarBikes(bikeId, limit, viewerUserId) : Promise.resolve([]),
-    exports.getRecommendedBikes(bikeId, limit, viewerUserId),
+    bikeId ? exports.getSimilarBikes(bikeId, limit, viewerUserId, options) : Promise.resolve([]),
+    exports.getRecommendedBikes(bikeId, limit, viewerUserId, options),
   ]);
   return { similar, recommended };
 };
 
-const BIKE_BODY_TYPES = [
-  'Motorcycle',
-  'Scooter',
-  'Electric Two-Wheeler',
-  'Superbike',
-  'Adventure',
-  'Moped & Others',
-];
-
-const buildBikeModelWhere = (brandIds, bikeCatId) => {
+const buildBikeModelWhere = (brandIds, catId, bodyTypes = BIKE_BODY_TYPES) => {
   const where = {
     brandId: Array.isArray(brandIds) ? { [Op.in]: brandIds } : brandIds,
     is_active: { [Op.ne]: false },
   };
-  if (bikeCatId) {
+  if (catId) {
     where[Op.or] = [
-      { category_id: bikeCatId },
-      { body_type: { [Op.in]: BIKE_BODY_TYPES } },
+      { category_id: catId },
+      { category_id: null, body_type: { [Op.in]: bodyTypes } },
     ];
   }
   return where;
 };
 
-const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, bikeCatId) => {
+const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, catId) => {
   if (!rawTypeIdentifier) {
     const types = await CarType.findAll({
-      where: { is_active: true, category_id: bikeCatId },
+      where: { is_active: true, category_id: catId },
       attributes: ['id'],
     });
     return types.map((t) => t.id);
@@ -1247,15 +1409,15 @@ const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, bikeCatId) => {
   const trimmed = String(rawTypeIdentifier).trim();
   const typeObj = await CarType.findOne({
     where: isUuid(trimmed)
-      ? { id: trimmed, category_id: bikeCatId }
-      : { slug: trimmed.toLowerCase(), category_id: bikeCatId },
+      ? { id: trimmed, category_id: catId }
+      : { slug: trimmed.toLowerCase(), category_id: catId },
     attributes: ['id'],
   });
   return typeObj ? [typeObj.id] : [];
 };
 
 /**
- * Catalog Helpers: Bike Types, Bike Brands, Bike Models
+ * Catalog Helpers: Types, Brands, & Models (scoped to Bike or Scooty)
  */
 exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
   const includeEmpty =
@@ -1264,8 +1426,10 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
     options.includeEmpty !== false &&
     options.includeEmpty !== 'false';
   const includeBrands = options.include_brands === 'true' || options.include_brands === true || options.includeBrands === true;
+  const scopeCfg = resolveCategoryScopeConfig(options.categorySlug || options.category || 'bike');
+  const isScooter = scopeCfg.categorySlug === 'scooty';
 
-  const cacheKey = `bike:types:with_counts:empty=${includeEmpty}:brands=${includeBrands}`;
+  const cacheKey = `${scopeCfg.cachePrefix}:types:with_counts:empty=${includeEmpty}:brands=${includeBrands}`;
   try {
     if (redisClient && redisClient.isOpen) {
       const cached = await redisClient.get(cacheKey);
@@ -1275,28 +1439,30 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
     console.error('Redis get error in getBikeVehicleTypesWithCounts:', err);
   }
 
-  const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
-  if (!bikeCat) return [];
+  const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
+  if (!cat) return [];
 
   const types = await CarType.findAll({
-    where: { is_active: true, category_id: bikeCat.id },
+    where: { is_active: true, category_id: cat.id },
     order: [['order', 'ASC'], ['name', 'ASC']],
   });
 
-  const counts = await Bike.findAll({
-    attributes: ['vehicle_type_id', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
-    where: { status: 'active', deleted_at: null },
-    group: ['vehicle_type_id'],
-    raw: true,
-  });
+  const typeIds = types.map((t) => t.id);
+  const counts = typeIds.length > 0
+    ? await Bike.findAll({
+        attributes: ['vehicle_type_id', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
+        where: { status: 'active', deleted_at: null, vehicle_type_id: { [Op.in]: typeIds } },
+        group: ['vehicle_type_id'],
+        raw: true,
+      })
+    : [];
   const countMap = {};
   counts.forEach((c) => {
     countMap[c.vehicle_type_id] = parseInt(c.count, 10) || 0;
   });
 
   let brandsPerTypeMap = {};
-  if (includeBrands && types.length > 0) {
-    const typeIds = types.map((t) => t.id);
+  if (includeBrands && typeIds.length > 0) {
     const mappings = await BrandType.findAll({
       where: { type_id: { [Op.in]: typeIds } },
       attributes: ['type_id', 'brand_id'],
@@ -1338,6 +1504,7 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
       order: t.order !== undefined ? t.order : 999,
       bike_count: count,
       vehicles_count: count,
+      ...(isScooter ? { scooter_count: count } : {}),
     };
     if (includeBrands) {
       item.brands = brandsPerTypeMap[t.id] || [];
@@ -1346,11 +1513,11 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
   });
 
   if (!includeEmpty) {
-    result = result.filter((t) => t.bike_count > 0);
+    result = result.filter((t) => t.vehicles_count > 0);
   }
 
   result.sort((a, b) => {
-    if (b.bike_count !== a.bike_count) return b.bike_count - a.bike_count;
+    if (b.vehicles_count !== a.vehicles_count) return b.vehicles_count - a.vehicles_count;
     if (a.order !== b.order) return a.order - b.order;
     return a.name.localeCompare(b.name);
   });
@@ -1373,8 +1540,10 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
     options.include_empty !== 'false' &&
     options.includeEmpty !== false &&
     options.includeEmpty !== 'false';
+  const scopeCfg = resolveCategoryScopeConfig(options.categorySlug || options.category || 'bike');
+  const isScooter = scopeCfg.categorySlug === 'scooty';
 
-  const cacheKey = `bike:brands:with_counts:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
+  const cacheKey = `${scopeCfg.cachePrefix}:brands:with_counts:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
   try {
     if (redisClient && redisClient.isOpen) {
       const cached = await redisClient.get(cacheKey);
@@ -1384,10 +1553,10 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
     console.error('Redis get error in getBikeBrandsWithCounts:', err);
   }
 
-  const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
-  if (!bikeCat) return [];
+  const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
+  if (!cat) return [];
 
-  const targetTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, bikeCat.id);
+  const targetTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id);
   if (vehicleTypeId && targetTypeIds.length === 0) {
     return [];
   }
@@ -1397,10 +1566,22 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
     : [];
   const brandIdsSet = new Set(mappedBrandTypes.map((b) => b.brand_id));
 
-  // Scope bike count strictly by resolved vehicle type(s) when filtered
+  // Scope listing count strictly by resolved vehicle type(s) / category
   const bikeWhere = { status: 'active', deleted_at: null };
-  if (vehicleTypeId) {
-    bikeWhere.vehicle_type_id = targetTypeIds.length === 1 ? targetTypeIds[0] : { [Op.in]: targetTypeIds };
+  if (vehicleTypeId || isScooter) {
+    if (targetTypeIds.length === 0) {
+      bikeWhere.vehicle_type_id = null;
+    } else {
+      bikeWhere.vehicle_type_id = targetTypeIds.length === 1 ? targetTypeIds[0] : { [Op.in]: targetTypeIds };
+    }
+  } else {
+    const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+    if (scootyTypeIds.length > 0) {
+      bikeWhere[Op.or] = [
+        { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+        { vehicle_type_id: { [Op.is]: null } },
+      ];
+    }
   }
 
   const activeBikes = await Bike.findAll({
@@ -1425,7 +1606,7 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
     }),
     Model.findAll({
       attributes: ['brandId', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
-      where: buildBikeModelWhere(allBrandIds, bikeCat.id),
+      where: buildBikeModelWhere(allBrandIds, cat.id, scopeCfg.bodyTypes),
       group: ['brandId'],
       raw: true,
     }),
@@ -1438,7 +1619,7 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
   });
 
   let result = brands.map((b) => {
-    const bikeCount = countMap[b.id] || 0;
+    const count = countMap[b.id] || 0;
     const modelCount = modelCountMap[b.id] || 0;
     return {
       id: b.id,
@@ -1446,18 +1627,19 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
       slug: b.slug,
       logo: b.logo || null,
       logo_url: b.logo || b.logoUrl || null,
-      bike_count: bikeCount,
-      vehicles_count: bikeCount,
+      bike_count: count,
+      vehicles_count: count,
       model_count: modelCount,
       models_count: modelCount,
+      ...(isScooter ? { scooter_count: count } : {}),
     };
   });
 
   if (!includeEmpty) {
-    result = result.filter((b) => b.bike_count > 0);
+    result = result.filter((b) => b.vehicles_count > 0);
   }
 
-  result.sort((a, b) => (b.bike_count - a.bike_count) || a.name.localeCompare(b.name));
+  result.sort((a, b) => (b.vehicles_count - a.vehicles_count) || a.name.localeCompare(b.name));
 
   try {
     if (redisClient && redisClient.isOpen) {
@@ -1471,7 +1653,9 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
 };
 
 exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
-  const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
+  const scopeCfg = resolveCategoryScopeConfig(options.categorySlug || options.category || 'bike');
+  const isScooter = scopeCfg.categorySlug === 'scooty';
+  const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
   const rawIdent = String(brandIdentifier || '').trim();
   let brand = null;
 
@@ -1491,7 +1675,7 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
     });
   }
 
-  if (!brand) throw new AppError('Bike brand not found', 404);
+  if (!brand) throw new AppError(`${scopeCfg.entityLabel} brand not found`, 404);
 
   const includeEmpty =
     options.include_empty !== false &&
@@ -1500,7 +1684,7 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
     options.includeEmpty !== 'false';
   const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.type_id || null;
 
-  const cacheKey = `bike:brand:${brand.id}:models:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
+  const cacheKey = `${scopeCfg.cachePrefix}:brand:${brand.id}:models:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
   try {
     if (redisClient && redisClient.isOpen) {
       const cached = await redisClient.get(cacheKey);
@@ -1510,19 +1694,22 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
     console.error('Redis get error in getBikeModelsByBrand:', err);
   }
 
-  const where = buildBikeModelWhere(brand.id, bikeCat ? bikeCat.id : null);
+  const where = buildBikeModelWhere(brand.id, cat ? cat.id : null, scopeCfg.bodyTypes);
   const bikeCountWhere = {
     status: 'active',
     deleted_at: null,
     brand_id: brand.id,
   };
 
-  if (vehicleTypeId && bikeCat) {
-    const resolvedTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, bikeCat.id);
+  if (vehicleTypeId && cat) {
+    const resolvedTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id);
     if (resolvedTypeIds.length === 0) {
       return { brand: { id: brand.id, name: brand.name, slug: brand.slug }, models: [] };
     }
     bikeCountWhere.vehicle_type_id = resolvedTypeIds.length === 1 ? resolvedTypeIds[0] : { [Op.in]: resolvedTypeIds };
+  } else if (isScooter && cat) {
+    const scootyTypeIds = await resolveBikeVehicleTypeIds(null, cat.id);
+    bikeCountWhere.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
   }
 
   const [models, activeBikeCounts] = await Promise.all([
@@ -1546,19 +1733,20 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
 
   let formattedModels = models.map((m) => {
     const json = m.toJSON();
-    const bikeCount = countMap[json.id] || 0;
+    const count = countMap[json.id] || 0;
     return {
       ...json,
-      bike_count: bikeCount,
-      vehicles_count: bikeCount,
+      bike_count: count,
+      vehicles_count: count,
+      ...(isScooter ? { scooter_count: count } : {}),
     };
   });
 
   if (!includeEmpty) {
-    formattedModels = formattedModels.filter((m) => m.bike_count > 0);
+    formattedModels = formattedModels.filter((m) => m.vehicles_count > 0);
   }
 
-  formattedModels.sort((a, b) => (b.bike_count - a.bike_count) || a.name.localeCompare(b.name));
+  formattedModels.sort((a, b) => (b.vehicles_count - a.vehicles_count) || a.name.localeCompare(b.name));
 
   const payload = {
     brand: { id: brand.id, name: brand.name, slug: brand.slug },
@@ -1577,12 +1765,14 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
 };
 
 /**
- * Record View on a Bike
+ * Record View on a Bike / Scooter
  */
-exports.recordView = async (idOrSlug, userId = null) => {
+exports.recordView = async (idOrSlug, userId = null, options = {}) => {
   const where = isUuid(idOrSlug) ? { id: idOrSlug } : { slug: idOrSlug };
   const bike = await Bike.findOne({ where });
-  if (!bike) throw new AppError('Bike listing not found', 404);
+  const label = resolveCategoryScopeConfig(options?.categorySlug).entityLabel;
+  if (!bike) throw new AppError(`${label} listing not found`, 404);
+  await assertCategoryAccess(bike, options);
 
   if (userId) {
     const existing = await View.findOne({

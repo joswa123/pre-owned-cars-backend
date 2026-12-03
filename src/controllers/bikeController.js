@@ -43,7 +43,7 @@ exports.getBikes = catchAsync(async (req, res) => {
   } = cleanedQuery;
 
   const result = await bikeService.getBikes(
-    rawFilters,
+    { categorySlug: 'bike', ...rawFilters },
     Number(page),
     Number(limit),
     sort_by || sortBy,
