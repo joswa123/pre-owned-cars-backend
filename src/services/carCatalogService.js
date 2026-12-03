@@ -245,7 +245,18 @@ exports.getVariantsByModel = async (modelId) => {
   const cached = await getCache(cacheKey);
   if (cached) return cached;
 
-  const model = await findModelByIdentifier(modelId);
+  let model = await findModelByIdentifier(modelId);
+  if (!model && /^\d+$/.test(String(modelId || '').trim())) {
+    try {
+      const { resolveModelId } = require('../utils/idResolver');
+      const resolvedId = await resolveModelId(String(modelId).trim());
+      if (resolvedId) {
+        model = await Model.findOne({
+          where: { id: resolvedId, is_active: { [Op.ne]: false } },
+        });
+      }
+    } catch (e) {}
+  }
   if (!model) throw new AppError('Model not found.', 404);
 
   let variants = await Variant.findAll({

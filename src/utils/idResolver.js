@@ -13,7 +13,7 @@ const isUuid = (val) =>
 
 const fetchExternalJson = (url) => {
   return new Promise((resolve) => {
-    https
+    const req = https
       .get(url, { headers: { 'User-Agent': 'NodeJS/CarService' } }, (res) => {
         let data = '';
         res.on('data', (chunk) => (data += chunk));
@@ -30,6 +30,11 @@ const fetchExternalJson = (url) => {
         });
       })
       .on('error', () => resolve(null));
+
+    req.setTimeout(10000, () => {
+      req.destroy();
+      resolve(null);
+    });
   });
 };
 
@@ -114,7 +119,12 @@ const resolveBrandId = async (input, transaction = null) => {
           transaction,
         });
         if (brand) {
-          await brand.update({ external_id: numericId, ...(extMake.logo_url && !brand.logo ? { logo: extMake.logo_url } : {}) }, { transaction });
+          const updates = {};
+          if (!brand.external_id) updates.external_id = numericId;
+          if (extMake.logo_url && !brand.logo) updates.logo = extMake.logo_url;
+          if (Object.keys(updates).length > 0) {
+            await brand.update(updates, { transaction });
+          }
         } else {
           brand = await Brand.create({
             name: extMake.make_name.trim(),
@@ -177,8 +187,10 @@ const upsertVariantFromExternal = async (extVar, targetModelId, modelNameForSuff
 
   const rawName = (extVar.version_name || `Variant ${versionId}`).trim();
   const versionName = rawName.slice(0, 100);
-  const fuelType = normalizeFuelType(extVar.fuel_type);
-  const transmission = normalizeTransmission(extVar.transmission);
+  const fuelTypeRaw = normalizeFuelType(extVar.fuel_type);
+  const fuelType = fuelTypeRaw ? fuelTypeRaw.slice(0, 100) : null;
+  const transmissionRaw = normalizeTransmission(extVar.transmission);
+  const transmission = transmissionRaw ? transmissionRaw.slice(0, 100) : null;
 
   // 2. Check by (model_id, lowercase name)
   const existingByName = await Variant.findOne({
@@ -207,7 +219,7 @@ const upsertVariantFromExternal = async (extVar, targetModelId, modelNameForSuff
     const suffix = genTag ? ` ${genTag}` : ` (${versionId})`;
     let candidateName = `${rawName.slice(0, 100 - suffix.length)}${suffix}`.trim();
 
-    let existingDisambiguated = await Variant.findOne({
+    const existingDisambiguated = await Variant.findOne({
       where: {
         model_id: targetModelId,
         [Op.and]: [sequelize.where(fn('LOWER', col('name')), candidateName.toLowerCase())],
@@ -224,6 +236,14 @@ const upsertVariantFromExternal = async (extVar, targetModelId, modelNameForSuff
       }
       const idSuffix = ` (${versionId})`;
       candidateName = `${rawName.slice(0, 100 - idSuffix.length)}${idSuffix}`.trim();
+      const existingWithId = await Variant.findOne({
+        where: {
+          model_id: targetModelId,
+          [Op.and]: [sequelize.where(fn('LOWER', col('name')), candidateName.toLowerCase())],
+        },
+        transaction,
+      });
+      if (existingWithId) return existingWithId;
     }
 
     return await Variant.create({
@@ -281,7 +301,7 @@ const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transacti
         const extModel = detailRes.data;
         const makeId = parseInt(extModel.make_id, 10);
         const rawModelName = (extModel.model_name || extModel.root_name || `Model ${numericId}`).trim();
-        const modelName = (extModel.root_name || extModel.model_name || `Model ${numericId}`).trim();
+        const rootModelName = (extModel.root_name || extModel.model_name || `Model ${numericId}`).trim();
 
         // Ensure brand exists
         let targetBrandId = brandId;
@@ -293,41 +313,73 @@ const resolveModelId = async (input, brandId = null, bodyType = 'SUV', transacti
         }
 
         if (targetBrandId) {
+          // Strict priority lookup (never unordered Op.or that can pick root row over exact generation row):
+          // 1) Existing row already mapped to numericId
           model = await Model.findOne({
-            where: {
-              brandId: targetBrandId,
-              [Op.or]: [
-                sequelize.where(fn('LOWER', col('name')), rawModelName.toLowerCase()),
-                sequelize.where(fn('LOWER', col('name')), modelName.toLowerCase()),
-                { external_id: numericId },
-              ],
-            },
+            where: { external_id: numericId },
             transaction,
           });
 
-          if (model) {
-            if (model.external_id && model.external_id !== numericId && rawModelName.toLowerCase() !== model.name.toLowerCase()) {
-              // Root name already maps to another generation's external_id; create generation-specific model
-              model = await Model.create({
+          // 2) Exact generation name match (e.g. "Ciaz [2014-2017]")
+          if (!model) {
+            const exactMatch = await Model.findOne({
+              where: {
                 brandId: targetBrandId,
-                name: rawModelName.slice(0, 100),
-                external_id: numericId,
-                image_url: extModel.image_url || null,
-                body_type: bodyType || 'SUV',
-                is_active: true,
-              }, { transaction });
-            } else {
-              const updates = {};
-              if (!model.external_id) updates.external_id = numericId;
-              if (extModel.image_url && !model.image_url) updates.image_url = extModel.image_url;
-              if (Object.keys(updates).length > 0) {
-                await model.update(updates, { transaction });
+                [Op.and]: [sequelize.where(fn('LOWER', col('name')), rawModelName.slice(0, 100).toLowerCase())],
+              },
+              transaction,
+            });
+            if (exactMatch) {
+              if (!exactMatch.external_id || exactMatch.external_id === numericId) {
+                const updates = {};
+                if (!exactMatch.external_id) updates.external_id = numericId;
+                if (extModel.image_url && !exactMatch.image_url) updates.image_url = extModel.image_url;
+                if (Object.keys(updates).length > 0) {
+                  await exactMatch.update(updates, { transaction });
+                }
+                model = exactMatch;
               }
             }
-          } else {
+          }
+
+          // 3) Root name match (e.g. "Ciaz") if distinct from rawModelName and unclaimed
+          if (!model && rawModelName.toLowerCase() !== rootModelName.toLowerCase()) {
+            const rootMatch = await Model.findOne({
+              where: {
+                brandId: targetBrandId,
+                [Op.and]: [sequelize.where(fn('LOWER', col('name')), rootModelName.slice(0, 100).toLowerCase())],
+              },
+              transaction,
+            });
+            if (rootMatch && (!rootMatch.external_id || rootMatch.external_id === numericId)) {
+              const updates = {};
+              if (!rootMatch.external_id) updates.external_id = numericId;
+              if (extModel.image_url && !rootMatch.image_url) updates.image_url = extModel.image_url;
+              if (Object.keys(updates).length > 0) {
+                await rootMatch.update(updates, { transaction });
+              }
+              model = rootMatch;
+            }
+          }
+
+          // 4) Create new generation-specific model without colliding on (brand_id, name)
+          if (!model) {
+            let createName = rawModelName.slice(0, 100);
+            const nameTaken = await Model.findOne({
+              where: {
+                brandId: targetBrandId,
+                [Op.and]: [sequelize.where(fn('LOWER', col('name')), createName.toLowerCase())],
+              },
+              transaction,
+            });
+            if (nameTaken) {
+              const suffix = ` (${numericId})`;
+              createName = `${rawModelName.slice(0, 100 - suffix.length)}${suffix}`.trim();
+            }
+
             model = await Model.create({
               brandId: targetBrandId,
-              name: modelName.slice(0, 100),
+              name: createName,
               external_id: numericId,
               image_url: extModel.image_url || null,
               body_type: bodyType || 'SUV',
