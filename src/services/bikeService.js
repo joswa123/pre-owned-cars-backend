@@ -1397,7 +1397,7 @@ const buildBikeModelWhere = (brandIds, catId, bodyTypes = BIKE_BODY_TYPES) => {
   return where;
 };
 
-const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, catId) => {
+const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, catId, categorySlug = 'bike') => {
   if (!rawTypeIdentifier) {
     const types = await CarType.findAll({
       where: { is_active: true, category_id: catId },
@@ -1407,10 +1407,27 @@ const resolveBikeVehicleTypeIds = async (rawTypeIdentifier, catId) => {
   }
 
   const trimmed = String(rawTypeIdentifier).trim();
+  const lower = trimmed.toLowerCase();
+
+  // Support umbrella aliases ('scooters', 'scooter', 'scooty') inside Scooty category
+  if (categorySlug === 'scooty' && ['scooters', 'scooter', 'scooty', 'all'].includes(lower)) {
+    const types = await CarType.findAll({
+      where: { is_active: true, category_id: catId },
+      attributes: ['id'],
+    });
+    return types.map((t) => t.id);
+  }
+
   const typeObj = await CarType.findOne({
     where: isUuid(trimmed)
       ? { id: trimmed, category_id: catId }
-      : { slug: trimmed.toLowerCase(), category_id: catId },
+      : {
+          category_id: catId,
+          [Op.or]: [
+            { slug: lower },
+            sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), lower),
+          ],
+        },
     attributes: ['id'],
   });
   return typeObj ? [typeObj.id] : [];
@@ -1523,7 +1540,7 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
   });
 
   try {
-    if (redisClient && redisClient.isOpen) {
+    if (result.length > 0 && redisClient && redisClient.isOpen) {
       await redisClient.setEx(cacheKey, 300, JSON.stringify(result));
     }
   } catch (err) {
@@ -1534,7 +1551,7 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
 };
 
 exports.getBikeBrandsWithCounts = async (options = {}) => {
-  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.type_id || null;
+  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.vehicle_type || options.type_id || options.type || null;
   const includeEmpty =
     options.include_empty !== false &&
     options.include_empty !== 'false' &&
@@ -1556,15 +1573,21 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
   const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
   if (!cat) return [];
 
-  const targetTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id);
+  const targetTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id, scopeCfg.categorySlug);
   if (vehicleTypeId && targetTypeIds.length === 0) {
     return [];
   }
 
-  const mappedBrandTypes = targetTypeIds.length > 0
-    ? await BrandType.findAll({ attributes: ['brand_id'], where: { type_id: targetTypeIds }, raw: true })
-    : [];
-  const brandIdsSet = new Set(mappedBrandTypes.map((b) => b.brand_id));
+  const [mappedBrandTypes, directTypedBrands] = targetTypeIds.length > 0
+    ? await Promise.all([
+        BrandType.findAll({ attributes: ['brand_id'], where: { type_id: targetTypeIds }, raw: true }),
+        Brand.findAll({ attributes: ['id'], where: { type_id: targetTypeIds, is_active: true }, raw: true }),
+      ])
+    : [[], []];
+  const brandIdsSet = new Set([
+    ...mappedBrandTypes.map((b) => b.brand_id),
+    ...directTypedBrands.map((b) => b.id),
+  ]);
 
   // Scope listing count strictly by resolved vehicle type(s) / category
   const bikeWhere = { status: 'active', deleted_at: null };
@@ -1682,7 +1705,7 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
     options.include_empty !== 'false' &&
     options.includeEmpty !== false &&
     options.includeEmpty !== 'false';
-  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.type_id || null;
+  const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.vehicle_type || options.type_id || options.type || null;
 
   const cacheKey = `${scopeCfg.cachePrefix}:brand:${brand.id}:models:type=${vehicleTypeId || 'all'}:empty=${includeEmpty}`;
   try {
@@ -1702,7 +1725,7 @@ exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
   };
 
   if (vehicleTypeId && cat) {
-    const resolvedTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id);
+    const resolvedTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id, scopeCfg.categorySlug);
     if (resolvedTypeIds.length === 0) {
       return { brand: { id: brand.id, name: brand.name, slug: brand.slug }, models: [] };
     }

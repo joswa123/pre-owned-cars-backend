@@ -156,6 +156,15 @@ describe('Scooter APIs, Taxonomy Cleanup & Category Isolation', () => {
       expect(yamaha).toBeDefined();
       expect(yamaha.model_count).toBe(15);
       expect(yamaha).toHaveProperty('scooter_count');
+
+      // Umbrella / type aliases return scooter brands without returning empty
+      const aliasRes = await request(app).get('/api/v1/scooters/types/scooters/brands');
+      expect(aliasRes.status).toBe(200);
+      expect(aliasRes.body.data.length).toBeGreaterThanOrEqual(46);
+
+      const queryAliasRes = await request(app).get('/api/v1/scooters/brands?type=petrol-scooters');
+      expect(queryAliasRes.status).toBe(200);
+      expect(queryAliasRes.body.data.length).toBeGreaterThanOrEqual(46);
     });
 
     it('GET /api/v1/scooters/brands/yamaha/models returns 15 Yamaha scooter models and excludes motorcycles & yamaha-neo', async () => {

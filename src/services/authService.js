@@ -262,8 +262,10 @@ exports.registerUser = async (userData) => {
 
     return response;
   } catch (error) {
-    // Rollback Transaction on error
-    await transaction.rollback();
+    // Rollback Transaction only if not yet committed
+    if (transaction && !transaction.finished) {
+      await transaction.rollback();
+    }
     throw error;
   }
 };

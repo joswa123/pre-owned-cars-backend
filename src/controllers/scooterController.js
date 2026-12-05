@@ -276,7 +276,9 @@ exports.getScooterBrands = catchAsync(async (req, res) => {
       req.params.typeId ||
       req.query.vehicle_type_id ||
       req.query.vehicleTypeId ||
-      req.query.type_id,
+      req.query.vehicle_type ||
+      req.query.type_id ||
+      req.query.type,
   });
   res.status(200).json({ status: 'success', data: brands });
 });

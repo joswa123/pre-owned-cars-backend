@@ -133,8 +133,8 @@ exports.getAllVehicleTypes = async (options = {}) => {
 
   const formatted = types.map((t) => formatVehicleType(t, isAdmin));
 
-  // Set cache for public active list
-  if (!includeInactive && !isAdmin && redisClient && redisClient.isOpen) {
+  // Set cache for public active list (avoid caching empty results)
+  if (formatted.length > 0 && !includeInactive && !isAdmin && redisClient && redisClient.isOpen) {
     try {
       await redisClient.setEx(cacheKey, CACHE_TTL_SECONDS, JSON.stringify(formatted));
     } catch (err) {
