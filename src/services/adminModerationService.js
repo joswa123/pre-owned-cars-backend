@@ -17,19 +17,22 @@ const { AppError } = require('../utils/errorHandler');
 const { transformCommercialVehicleImages } = require('./commercialVehicleService');
 const { transformCarImages } = require('./carService');
 const { transformBike } = require('./bikeService');
+const { normalizeAdminCategory, getScooterTypeIds, buildBikeCategoryScopeCondition } = require('../utils/adminCategoryHelper');
 
 /**
  * List pending moderation listings across vehicle types
+ * Supports targetType / category: 'car' | 'commercial' | 'bike' | 'scooter' | 'all'
  */
-exports.listPending = async ({ targetType = 'all', page = 1, limit = 20 } = {}) => {
+exports.listPending = async ({ targetType = 'all', category = null, page = 1, limit = 20 } = {}) => {
   const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
   const offset = (parsedPage - 1) * parsedLimit;
 
+  const normalizedScope = normalizeAdminCategory(category || targetType) || 'all';
   let listings = [];
   let total = 0;
 
-  if (targetType === 'commercial') {
+  if (normalizedScope === 'commercial') {
     const { count, rows } = await CommercialVehicle.findAndCountAll({
       where: {
         approved_at: null,
@@ -49,10 +52,11 @@ exports.listPending = async ({ targetType = 'all', page = 1, limit = 20 } = {}) 
     total = count;
     listings = rows.map((v) => ({
       ...transformCommercialVehicleImages(v, null, { role: 'admin' }),
+      category: 'commercial',
       target_type: 'commercial',
       target_id: v.id,
     }));
-  } else if (targetType === 'car') {
+  } else if (normalizedScope === 'car') {
     const { count, rows } = await Car.findAndCountAll({
       where: {
         status: 'active',
@@ -71,14 +75,18 @@ exports.listPending = async ({ targetType = 'all', page = 1, limit = 20 } = {}) 
     total = count;
     listings = rows.map((c) => ({
       ...transformCarImages(c),
+      category: 'car',
       target_type: 'car',
       target_id: c.id,
     }));
-  } else if (targetType === 'bike') {
+  } else if (normalizedScope === 'bike' || normalizedScope === 'scooter') {
+    const scootyTypeIds = await getScooterTypeIds();
+    const bikeScopeCond = buildBikeCategoryScopeCondition(normalizedScope, scootyTypeIds);
     const { count, rows } = await Bike.findAndCountAll({
       where: {
         approved_at: null,
         status: { [Op.ne]: 'deleted' },
+        ...(bikeScopeCond || {}),
       },
       include: [
         { model: BikeImage, as: 'images' },
@@ -94,11 +102,14 @@ exports.listPending = async ({ targetType = 'all', page = 1, limit = 20 } = {}) 
     total = count;
     listings = rows.map((b) => ({
       ...transformBike(b, { role: 'admin' }),
+      category: normalizedScope,
       target_type: 'bike',
       target_id: b.id,
     }));
   } else {
-    // Union / All: Query pending commercial vehicles and bikes
+    // Union / All: Query pending commercial vehicles, bikes, and scooters
+    const scootyTypeIds = await getScooterTypeIds();
+    const scootySet = new Set(scootyTypeIds);
     const [commercialResult, bikeResult] = await Promise.all([
       CommercialVehicle.findAndCountAll({
         where: {
@@ -136,11 +147,13 @@ exports.listPending = async ({ targetType = 'all', page = 1, limit = 20 } = {}) 
     listings = [
       ...commercialResult.rows.map((v) => ({
         ...transformCommercialVehicleImages(v, null, { role: 'admin' }),
+        category: 'commercial',
         target_type: 'commercial',
         target_id: v.id,
       })),
       ...bikeResult.rows.map((b) => ({
         ...transformBike(b, { role: 'admin' }),
+        category: scootySet.has(b.vehicle_type_id) ? 'scooter' : 'bike',
         target_type: 'bike',
         target_id: b.id,
       })),

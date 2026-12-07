@@ -54,49 +54,75 @@ Common HTTP Status Codes:
 
 ## 2. Admin API Endpoints Summary
 
+> **Category Isolation Rule:** All vehicle-facing Admin endpoints work in **two modes**:
+> 1. **Overall mode** (`/admin/traffic`, `/admin/dealers`, `/admin/enquiries`, `/admin/requirements`, `/admin/reports`, `/admin/listings/pending`): returns platform-wide totals/lists or accepts `?category=cars|commercial|bikes|scooters` (plus `all`).
+> 2. **Category-specific mode**: dedicated endpoints like `/admin/cars`, `/admin/commercial`, `/admin/bikes`, `/admin/scooters`, `/admin/dealers/:dealerId/bikes`, `/admin/enquiries/cars`, etc. return **strictly that category's records only** (`bike` never includes `scooter`, and `scooter` never includes `bike`).
+
+### 2.1 Overall & Cross-Category Admin Endpoints
+
 | Method | Endpoint | Description | Content-Type |
 | :--- | :--- | :--- | :--- |
-| **GET** | `/admin/traffic` | App & platform analytics (users, cars, enquiries) | `application/json` |
+| **GET** | `/admin/traffic` | Overall stats + `by_category` breakdown (supports `?category=`) | `application/json` |
 | **GET** | `/admin/users/pending/count` | Total count of users awaiting approval | `application/json` |
 | **GET** | `/admin/users/pending` | Paginated list of pending user accounts | `application/json` |
 | **PATCH**| `/admin/users/:id/approve` | Approve a pending user account | `application/json` |
 | **PATCH**| `/admin/users/:id/reject` | Reject a user account with optional reason | `application/json` |
-| **GET** | `/admin/dealers` | Paginated list of registered dealers with profile | `application/json` |
+| **GET** | `/admin/dealers` | Paginated dealers (supports `?category=` & `?with_counts=true`) | `application/json` |
 | **GET** | `/admin/dealers/:id` | Single dealer full profile | `application/json` |
-| **GET** | `/admin/dealers/:dealerId/cars` | All cars posted by a specific dealer | `application/json` |
-| **GET** | `/admin/enquiries` | All buyer leads & enquiries platform-wide | `application/json` |
-| **GET** | `/admin/requirements` | All buyer car requirements with filters | `application/json` |
-| **GET** | `/admin/car-reports` | Flagged & reported car listings | `application/json` |
-| **GET** | `/admin/car-reports/:id` | Single flagged car report details | `application/json` |
-| **PATCH**| `/admin/car-reports/:id` | Update report status & resolution notes | `application/json` |
-| **GET** | `/admin/report-reasons` | List of report reasons for dropdown/admin | `application/json` |
-| **GET** | `/admin/report-reasons/:id` | Single report reason details | `application/json` |
-| **POST** | `/admin/report-reasons` | Create a new report reason | `application/json` |
-| **PATCH**| `/admin/report-reasons/:id` | Update an existing report reason | `application/json` |
-| **DELETE**| `/admin/report-reasons/:id` | Delete a report reason | `application/json` |
-| **GET** | `/admin/banners` | Get all promotional banners | `application/json` |
-| **POST** | `/admin/banners` | Create a banner with image upload | `multipart/form-data` |
-| **PUT** | `/admin/banners/:id` | Update a banner and/or replace image | `multipart/form-data` |
-| **POST** | `/admin/banners/reorder` | Reorder display order of banners | `application/json` |
-| **DELETE**| `/admin/banners/:id` | Delete a banner | `application/json` |
-| **GET** | `/admin/highlights` | List all car highlight tags | `application/json` |
-| **GET** | `/admin/highlights/:id` | Single highlight tag details | `application/json` |
-| **POST** | `/admin/highlights` | Create a new car highlight tag | `application/json` |
-| **PUT** | `/admin/highlights/:id` | Full update of highlight tag | `application/json` |
-| **PATCH**| `/admin/highlights/:id` | Quick toggle `is_active` status | `application/json` |
-| **DELETE**| `/admin/highlights/:id` | Delete a car highlight tag | `application/json` |
-| **POST** | `/catalog/brands` | Create brand with logo upload | `multipart/form-data` |
-| **POST** | `/catalog/sync` | Trigger external vehicle catalog sync | `application/json` |
+| **GET** | `/admin/dealers/:dealerId/listings` | Dealer inventory (supports `?category=all\|cars\|commercial\|bikes\|scooters`) | `application/json` |
+| **GET** | `/admin/enquiries` | Buyer leads across platform (supports `?category=`, `?target_type=`) | `application/json` |
+| **GET** | `/admin/requirements` | Buyer requirements across platform (supports `?category=`, `?target_type=`) | `application/json` |
+| **GET** | `/admin/listings/pending` | Pending moderation listings (`?category=all\|car\|commercial\|bike\|scooter`) | `application/json` |
+| **PATCH**| `/admin/listings/:id/approve` | Approve a pending listing (`car`, `commercial`, `bike`/`scooter`) | `application/json` |
+| **PATCH**| `/admin/listings/:id/reject` | Reject a listing with reason | `application/json` |
+| **GET** | `/admin/reports` *(or `/admin/car-reports`)* | Flagged listing reports (`?category=`, `?target_type=`) | `application/json` |
+| **GET** | `/admin/reports/unread-count` *(or `/car-reports/unread-count`)* | Count of pending reports (`?category=` supported) | `application/json` |
+| **GET** | `/admin/reports/:id` *(or `/admin/car-reports/:id`)* | Single flagged report details | `application/json` |
+| **PATCH**| `/admin/reports/:id` *(or `/admin/car-reports/:id`)* | Update report status & resolution notes | `application/json` |
 | **GET** | `/admin/subscriptions` | All seller subscriptions overview | `application/json` |
 | **GET** | `/admin/payments` | Completed subscription payments audit | `application/json` |
+
+### 2.2 Category-Specific Endpoints (Strictly Isolated)
+
+Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, or **`scooters`** *(alias: `scooty`)*:
+
+| Domain | Endpoints | Isolated Scope |
+| :--- | :--- | :--- |
+| **Traffic** | `GET /admin/traffic/{category}` | Returns ONLY `{category}` counts + enquiries |
+| **Dealer Inventory** | `GET /admin/dealers/:dealerId/cars`<br>`GET /admin/dealers/:dealerId/commercial`<br>`GET /admin/dealers/:dealerId/bikes`<br>`GET /admin/dealers/:dealerId/scooters` *(`/scooty`)* | Returns ONLY that dealer's vehicles in that category |
+| **Enquiries / Leads** | `GET /admin/enquiries/{category}` | Returns ONLY leads belonging to that category |
+| **Requirements** | `GET /admin/requirements/{category}` | Returns ONLY buyer requirements for that category |
+| **Pending Moderation** | `GET /admin/listings/pending/{category}` | Returns ONLY pending listings in that category |
+| **Reports** | `GET /admin/reports/{category}` & `/admin/car-reports/{category}`<br>`GET /admin/reports/{category}/unread-count` | Returns ONLY flagged reports in that category |
+
+### 2.3 Category-Specific Vehicle CRUD (Admin Only)
+
+| Category | Endpoints | Notes |
+| :--- | :--- | :--- |
+| **Cars** | `GET /admin/cars`, `GET /admin/cars/stats`, `GET /admin/cars/:id`, `POST /admin/cars`, `PUT/PATCH /admin/cars/:id`, `PATCH /admin/cars/:id/status`, `PATCH /admin/cars/:id/featured`, `DELETE /admin/cars/:id` | Cars only; admin can edit/delete any user's car |
+| **Commercial** | `GET /admin/commercial`, `GET /admin/commercial/:id`, `POST /admin/commercial`, `PUT/PATCH /admin/commercial/:id`, `PATCH /admin/commercial/:id/sell`, `DELETE /admin/commercial/:id` | Commercial vehicles only |
+| **Bikes** | `GET /admin/bikes`, `GET /admin/bikes/:id`, `POST /admin/bikes`, `PUT/PATCH /admin/bikes/:id`, `PATCH /admin/bikes/:id/sell`, `DELETE /admin/bikes/:id` | Bikes / motorcycles only (`404` for scooter IDs) |
+| **Scooters** | `GET /admin/scooters`, `GET /admin/scooters/:id`, `POST /admin/scooters`, `PUT/PATCH /admin/scooters/:id`, `PATCH /admin/scooters/:id/sell`, `DELETE /admin/scooters/:id` *(and `/admin/scooty/*` aliases)* | Scooty category only (`404` for bike IDs) |
+
+### 2.4 Taxonomy, Config, Banners & Highlights (Admin Routes)
+
+| Resource | Endpoints | Content-Type |
+| :--- | :--- | :--- |
+| **Report Reasons** | `GET /admin/report-reasons`, `GET /admin/report-reasons/:id`, `POST /admin/report-reasons`, `PATCH /admin/report-reasons/:id`, `DELETE /admin/report-reasons/:id` | `application/json` |
+| **Banners** | `GET /admin/banners`, `POST /admin/banners`, `PUT /admin/banners/:id`, `POST /admin/banners/reorder`, `DELETE /admin/banners/:id` | `multipart/form-data` / `json` |
+| **Highlights** | `GET /admin/highlights`, `GET /admin/highlights/:id`, `POST /admin/highlights`, `PUT /admin/highlights/:id`, `PATCH /admin/highlights/:id`, `DELETE /admin/highlights/:id` | `application/json` |
+| **Categories** | `GET /admin/categories`, `GET /admin/categories/:id`, `POST /admin/categories`, `PUT /admin/categories/:id`, `DELETE /admin/categories/:id` | `multipart/form-data` / `json` |
+| **Vehicle Types** | `GET /admin/types`, `GET /admin/types/:typeId/brands`, `GET /admin/types/:id`, `POST /admin/types`, `PUT /admin/types/:id`, `DELETE /admin/types/:id` *(legacy alias: `/admin/car-types`)* | `multipart/form-data` / `json` |
+| **Brands & Sync** | `GET /admin/brands`, `GET /admin/brands/:id`, `POST /admin/brands`, `PUT /admin/brands/:id`, `DELETE /admin/brands/:id`, `POST /catalog/brands`, `POST /catalog/sync` | `multipart/form-data` / `json` |
 
 ---
 
 ## 3. Module Details & Payload Specifications
 
 ### 3.1 Dashboard & Traffic Analytics
-#### `GET /api/v1/admin/traffic`
-Returns real-time platform statistics for the admin dashboard.
+
+#### Overall: `GET /api/v1/admin/traffic`
+Returns platform-wide stats plus `by_category` breakdown (`cars`, `commercial`, `bikes`, `scooters`).
 
 **Response `200 OK`:**
 ```json
@@ -118,11 +144,30 @@ Returns real-time platform statistics for the admin dashboard.
       "today": 15,
       "this_week": 92
     },
-    "cars": {
-      "total": 310,
-      "active": 280,
-      "inactive": 30
+    "cars": { "total": 310, "active": 280, "inactive": 30 },
+    "commercial": { "total": 45, "active": 40, "inactive": 5 },
+    "bikes": { "total": 90, "active": 82, "inactive": 8 },
+    "scooters": { "total": 60, "active": 55, "inactive": 5 },
+    "by_category": {
+      "cars": { "listings": { "total": 310, "active": 280, "inactive": 30 }, "enquiries": { "total": 320, "from_registered_users": 270, "from_guests": 50, "today": 10, "this_week": 60 } },
+      "commercial": { "listings": { "total": 45, "active": 40, "inactive": 5 }, "enquiries": { "total": 50, "from_registered_users": 45, "from_guests": 5, "today": 2, "this_week": 12 } },
+      "bikes": { "listings": { "total": 90, "active": 82, "inactive": 8 }, "enquiries": { "total": 50, "from_registered_users": 40, "from_guests": 10, "today": 2, "this_week": 12 } },
+      "scooters": { "listings": { "total": 60, "active": 55, "inactive": 5 }, "enquiries": { "total": 30, "from_registered_users": 25, "from_guests": 5, "today": 1, "this_week": 8 } }
     }
+  }
+}
+```
+
+#### Category-Specific: `GET /api/v1/admin/traffic/bikes` *(or `?category=cars|commercial|bikes|scooters`)*
+Returns **only** that category's listings & enquiries:
+```json
+{
+  "success": true,
+  "data": {
+    "category": "bike",
+    "users": { "total": 1250, "dealers": 180, "customers": 1070, "registered_today": 12, "registered_this_week": 85, "registered_this_month": 340 },
+    "enquiries": { "total": 50, "from_registered_users": 40, "from_guests": 10, "today": 2, "this_week": 12 },
+    "listings": { "total": 90, "active": 82, "inactive": 8 }
   }
 }
 ```
@@ -231,195 +276,73 @@ Rejects a user account, changing status to `rejected`.
 
 ---
 
-### 3.3 Dealer Management
+### 3.3 Dealer Management (Overall & Category-Specific)
 
 #### `GET /api/v1/admin/dealers`
 **Query Parameters:**
 - `page` (number, default `1`)
 - `limit` (number, default `20`)
-- `status` (string, e.g. `approved`, `pending`, `rejected`)
-- `search` (string, searches name/phone/email)
-
-**Response `200 OK`:**
-```json
-{
-  "status": "success",
-  "data": {
-    "dealers": [
-      {
-        "id": "11111111-2222-3333-4444-555555555555",
-        "full_name": "Apex Motors",
-        "email": "contact@apexmotors.in",
-        "phone": "+919876500000",
-        "role": "dealer",
-        "status": "approved",
-        "city": "Chennai",
-        "state": "Tamil Nadu",
-        "dealerProfile": {
-          "id": "...",
-          "dealership_name": "Apex Auto Pvt Ltd",
-          "gst_number": "33AAACA1111A1Z1"
-        }
-      }
-    ],
-    "pagination": {
-      "page": 1,
-      "limit": 20,
-      "total": 45,
-      "totalPages": 3
-    }
-  }
-}
-```
+- `status` (`approved` | `pending` | `rejected`)
+- `search` (searches `full_name`, `phone`, `email`)
+- `category` (`all` | `cars` | `commercial` | `bikes` | `scooters` — filters to dealers active in that category and attaches `inventory_counts`)
+- `with_counts` (`true` | `false` — attaches `{ cars, commercial, bikes, scooters }` counts per dealer when `category=all`)
 
 #### `GET /api/v1/admin/dealers/:id`
 Returns single dealer profile with complete dealership info.
 
-#### `GET /api/v1/admin/dealers/:dealerId/cars`
-Returns all cars listed by this dealer.
-**Response `200 OK`:**
-```json
-{
-  "status": "success",
-  "data": {
-    "cars": [
-      {
-        "id": "car-uuid-1",
-        "title": "2021 Hyundai Creta SX Opt",
-        "price": 1450000,
-        "status": "active",
-        "primary_image": "https://res.cloudinary.com/..."
-      }
-    ]
-  }
-}
-```
+#### Category-Isolated Dealer Inventory Endpoints
+- `GET /api/v1/admin/dealers/:dealerId/cars` → `{ category: "car", cars: [...] }`
+- `GET /api/v1/admin/dealers/:dealerId/commercial` → `{ category: "commercial", vehicles: [...], pagination: {...} }`
+- `GET /api/v1/admin/dealers/:dealerId/bikes` → `{ category: "bike", bikes: [...], pagination: {...} }` *(motorcycles only)*
+- `GET /api/v1/admin/dealers/:dealerId/scooters` *(alias `/scooty`)* → `{ category: "scooter", scooters: [...], bikes: [...], pagination: {...} }` *(scooters only)*
+- `GET /api/v1/admin/dealers/:dealerId/listings?category=all|cars|commercial|bikes|scooters` → Returns only the requested category, or `{ category: "all", cars, commercial, bikes, scooters }` when `all`.
 
 ---
 
-### 3.4 Enquiries & Leads
+### 3.4 Enquiries & Leads (Overall & Category-Specific)
 
-#### `GET /api/v1/admin/enquiries`
-Platform-wide list of buyer inquiries.
+#### `GET /api/v1/admin/enquiries` *(or `/admin/enquiries/:category`)*
+Platform-wide or category-scoped list of buyer inquiries.
+- **Category-specific paths:** `/admin/enquiries/cars`, `/admin/enquiries/commercial`, `/admin/enquiries/bikes`, `/admin/enquiries/scooters`
 
 **Query Parameters:**
-- `page` (number, default `1`)
-- `limit` (number, default `20`)
-- `status` (e.g. `new`, `contacted`, `converted`, `closed`, `cancelled`)
-- `seller_id` (UUID)
-- `car_id` (UUID)
-- `start_date` (ISO date `YYYY-MM-DD`)
-- `end_date` (ISO date `YYYY-MM-DD`)
-- `search` (searches buyer name, phone, email, contact phone)
-
-**Response `200 OK`:**
-```json
-{
-  "status": "success",
-  "data": {
-    "total": 120,
-    "page": 1,
-    "limit": 20,
-    "totalPages": 6,
-    "leads": [
-      {
-        "id": "lead-uuid-1",
-        "buyer_name": "Suresh",
-        "buyer_phone": "+919999988888",
-        "buyer_email": "suresh@example.com",
-        "status": "new",
-        "message": "Is this car accident-free?",
-        "created_at": "2026-10-15T09:15:00.000Z",
-        "car": {
-          "id": "car-uuid-1",
-          "name": "Maruti Swift VXi",
-          "year": 2020,
-          "price": 580000,
-          "status": "active",
-          "primary_image": "https://res.cloudinary.com/...",
-          "metrics": { "views": 150 }
-        },
-        "seller": {
-          "id": "seller-uuid",
-          "full_name": "Apex Motors",
-          "phone": "+919876500000",
-          "role": "dealer"
-        },
-        "buyer": {
-          "id": "buyer-uuid",
-          "full_name": "Suresh",
-          "phone": "+919999988888"
-        }
-      }
-    ]
-  }
-}
-```
+- `category` / `target_type`: `all` | `cars` | `commercial` | `bikes` | `scooters`
+- `page` (default `1`), `limit` (default `20`)
+- `status` (`new`, `contacted`, `closed`)
+- `seller_id` (UUID), `target_id` / `car_id` (UUID)
+- `start_date`, `end_date` (ISO date)
+- `search` (buyer name, phone, email, contact phone)
 
 ---
 
-### 3.5 Buying Requirements
+### 3.5 Buying Requirements (Overall & Category-Specific)
 
-#### `GET /api/v1/admin/requirements`
-Platform-wide buying requirements submitted by prospective car buyers.
+#### `GET /api/v1/admin/requirements` *(or `/admin/requirements/:category`)*
+- **Category-specific paths:** `/admin/requirements/cars`, `/admin/requirements/commercial`, `/admin/requirements/bikes`, `/admin/requirements/scooters`
 
 **Query Parameters:**
-- `page` (number, default `1`)
-- `limit` (number, default `20`)
-- `status` (`active`, `bought`, `expired`, `deleted`)
-- `user_id` (UUID)
-- `start_date` / `end_date` (ISO dates)
-
-**Response `200 OK`:**
-```json
-{
-  "status": "success",
-  "data": {
-    "total": 45,
-    "page": 1,
-    "limit": 20,
-    "totalPages": 3,
-    "requirements": [
-      {
-        "id": "req-uuid-1",
-        "min_price": 500000,
-        "max_price": 800000,
-        "min_km": 0,
-        "max_km": 50000,
-        "body_type": "SUV",
-        "transmission": "Automatic",
-        "board_type": "White",
-        "status": "active",
-        "user": {
-          "id": "user-uuid",
-          "full_name": "Anand R",
-          "phone": "+919888877777",
-          "email": "anand@gmail.com"
-        },
-        "brand": { "id": "brand-uuid", "name": "Hyundai" },
-        "carModel": { "id": "model-uuid", "name": "Venue" }
-      }
-    ]
-  }
-}
-```
+- `category` / `target_type`: `all` | `cars` | `commercial` | `bikes` | `scooters`
+- `page`, `limit`, `status` (`active`, `inactive`/`expired`, `bought`/`sold`, `deleted`, `all`)
+- `user_id`, `brand_id`, `vehicle_type_id`, `model_id`, `start_date`, `end_date`
 
 ---
 
-### 3.6 Flagged Car Reports (Listing Moderation)
+### 3.6 Flagged Reports & Listing Moderation
 
-#### `GET /api/v1/admin/car-reports` *(Also aliased at `/api/v1/admin/reports`)*
+#### Pending Moderation (`GET /api/v1/admin/listings/pending` & `/pending/:category`)
+- `GET /api/v1/admin/listings/pending?category=all|cars|commercial|bikes|scooters&page=1&limit=20`
+- Category paths: `/admin/listings/pending/cars`, `/pending/commercial`, `/pending/bikes`, `/pending/scooters`
+- Approve / Reject:
+  - `PATCH /api/v1/admin/listings/:id/approve` *(optional `{ "target_type": "car" | "commercial" | "bike" }`)*
+  - `PATCH /api/v1/admin/listings/:id/reject` *(required `{ "reason": "..." }`)*
+
+#### `GET /api/v1/admin/car-reports` *(Aliased at `/api/v1/admin/reports` and `/reports/:category`)*
 **Query Parameters:**
-- `page` (default `1`)
-- `limit` (default `20`, max `100`)
+- `page` (default `1`), `limit` (default `20`, max `100`)
 - `status` (`pending`, `in_review`, `resolved`, `dismissed`)
-- `target_type` (`car` | `commercial`)
-- `target_id` (UUID - searches both `car_id` and `target_id`)
-- `car_id` (UUID - searches both `car_id` and `target_id`)
-- `dealer_id` (UUID)
-- `reason` (string, e.g., `car_sold_out`, `overpriced_car`, `fraudulent_listing`)
-- `sortBy` (`created_at`, `updated_at`, `status`)
-- `sortOrder` (`ASC` or `DESC`, default `DESC`)
+- `category` / `target_type` (`cars` | `commercial` | `bikes` | `scooters` | `all`)
+- `target_id` / `car_id` (UUID), `dealer_id` (UUID), `reason`, `sortBy`, `sortOrder`
+- **Unread Count:** `GET /api/v1/admin/reports/unread-count` & `GET /api/v1/admin/reports/{category}/unread-count`
 
 **Response `200 OK` (Polymorphic Support for Cars & Commercial Vehicles):**
 ```json
@@ -712,8 +635,9 @@ export default api;
 ```javascript
 import api from './api';
 
-// Traffic Stats
-export const fetchTrafficStats = () => api.get('/admin/traffic');
+// Traffic Stats (Overall or ?category=cars|commercial|bikes|scooters)
+export const fetchTrafficStats = (category = 'all') =>
+  category && category !== 'all' ? api.get(`/admin/traffic/${category}`) : api.get('/admin/traffic');
 
 // User Approval Flow
 export const fetchPendingUsersCount = () => api.get('/admin/users/pending/count');
@@ -721,17 +645,34 @@ export const fetchPendingUsers = (params) => api.get('/admin/users/pending', { p
 export const approveUser = (id) => api.patch(`/admin/users/${id}/approve`);
 export const rejectUser = (id, reason) => api.patch(`/admin/users/${id}/reject`, { reason });
 
-// Dealer Management
+// Dealer Management (Overall & Category-Specific Inventory)
 export const fetchDealers = (params) => api.get('/admin/dealers', { params });
 export const fetchDealerById = (id) => api.get(`/admin/dealers/${id}`);
 export const fetchDealerCars = (dealerId) => api.get(`/admin/dealers/${dealerId}/cars`);
+export const fetchDealerCommercial = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/commercial`, { params });
+export const fetchDealerBikes = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/bikes`, { params });
+export const fetchDealerScooters = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/scooters`, { params });
+export const fetchDealerListings = (dealerId, category = 'all') =>
+  api.get(`/admin/dealers/${dealerId}/listings`, { params: { category } });
 
-// Enquiries
+// Enquiries & Requirements (Overall or Category-Specific)
 export const fetchAllEnquiries = (params) => api.get('/admin/enquiries', { params });
+export const fetchCategoryEnquiries = (category, params) => api.get(`/admin/enquiries/${category}`, { params });
+export const fetchCategoryRequirements = (category, params) => api.get(`/admin/requirements/${category}`, { params });
 
-// Car Reports
-export const fetchCarReports = (params) => api.get('/admin/car-reports', { params });
-export const updateReportStatus = (id, data) => api.patch(`/admin/car-reports/${id}`, data);
+// Category-Isolated Vehicle CRUD
+export const fetchAdminVehicles = (category, params) => api.get(`/admin/${category}`, { params }); // cars|commercial|bikes|scooters
+
+// Reports & Pending Moderation
+export const fetchPendingListings = (category = 'all', params) =>
+  category && category !== 'all'
+    ? api.get(`/admin/listings/pending/${category}`, { params })
+    : api.get('/admin/listings/pending', { params });
+export const fetchReports = (category = 'all', params) =>
+  category && category !== 'all'
+    ? api.get(`/admin/reports/${category}`, { params })
+    : api.get('/admin/reports', { params });
+export const updateReportStatus = (id, data) => api.patch(`/admin/reports/${id}`, data);
 
 // Banners (Multipart File Upload)
 export const createBanner = (formData) =>

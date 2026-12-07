@@ -90,7 +90,8 @@ exports.deleteRequirement = catchAsync(async (req, res) => {
  * Admin: Get all requirements across the platform
  */
 exports.getAllRequirementsForAdmin = catchAsync(async (req, res) => {
-  const result = await requirementService.getAllRequirementsForAdmin(req.query);
+  const query = req.adminCategory ? { ...req.query, category: req.adminCategory } : req.query;
+  const result = await requirementService.getAllRequirementsForAdmin(query);
   res.status(200).json({
     status: 'success',
     data: result,

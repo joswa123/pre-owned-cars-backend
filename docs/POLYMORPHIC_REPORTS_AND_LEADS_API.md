@@ -837,17 +837,19 @@ When a seller posts or updates a commercial vehicle (`POST /api/v1/commercial` o
 
 ---
 
-### 8.7 Admin Requirements Directory (`GET /api/v1/admin/requirements`)
-- **Method / Endpoint:** `GET /api/v1/admin/requirements`
+### 8.7 Admin Requirements Directory (`GET /api/v1/admin/requirements` & `/requirements/:category`)
+- **Method / Endpoint:** `GET /api/v1/admin/requirements` (or category-isolated `/admin/requirements/cars`, `/commercial`, `/bikes`, `/scooters`)
 - **Auth:** Required (Admin)
 - **Query Parameters:**
-  - `target_type`: `'commercial'` | `'car'` | `'all'`
+  - `category` / `target_type`: `'cars'` | `'commercial'` | `'bikes'` | `'scooters'` | `'all'`
   - `status`: `'active'` | `'inactive'` | `'bought'` | `'deleted'` | `'all'`
   - `brand_id`: Filter by brand UUID
-  - `vehicle_type_id`: Filter by commercial vehicle type UUID
-  - `model_id`: Filter by car model UUID
+  - `vehicle_type_id`: Filter by vehicle type UUID
+  - `model_id`: Filter by model UUID
   - `start_date` / `end_date`: Filter by date range (ISO string)
   - `page` & `limit`: Pagination parameters
+
+*(See [ADMIN_API_INTEGRATION_REPORT.md](ADMIN_API_INTEGRATION_REPORT.md) for full category-isolated Admin Leads, Reports, Dealers, and Moderation endpoints.)*
 
 
 

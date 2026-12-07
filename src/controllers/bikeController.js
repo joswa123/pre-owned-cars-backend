@@ -3,7 +3,7 @@ const { catchAsync, AppError } = require('../utils/errorHandler');
 const { queryBikeSchema } = require('../validations/bikeValidation');
 
 exports.createBike = catchAsync(async (req, res) => {
-  const bike = await bikeService.createBike(req.user.id, req.user.role, req.body, req.files);
+  const bike = await bikeService.createBike(req.user.id, req.user.role, req.body, req.files, req.bikeScope || {});
   res.status(201).json({
     status: 'success',
     success: true,
@@ -59,7 +59,7 @@ exports.getBikes = catchAsync(async (req, res) => {
 });
 
 exports.getBikeById = catchAsync(async (req, res) => {
-  const bike = await bikeService.getBikeById(req.params.id, req.user || null);
+  const bike = await bikeService.getBikeById(req.params.id, req.user || null, req.bikeScope || {});
   res.status(200).json({
     status: 'success',
     data: {
@@ -70,7 +70,7 @@ exports.getBikeById = catchAsync(async (req, res) => {
 });
 
 exports.getUserBikes = catchAsync(async (req, res) => {
-  const result = await bikeService.getSellerBikes(req.user.id, req.query, req.user);
+  const result = await bikeService.getSellerBikes(req.user.id, req.query, req.user, req.bikeScope || {});
   res.status(200).json({
     status: 'success',
     data: result,
@@ -83,7 +83,7 @@ exports.getSellerListings = catchAsync(async (req, res) => {
     if (!req.user?.id) throw new AppError('You are not logged in. Please log in.', 401);
     sellerId = req.user.id;
   }
-  const result = await bikeService.getSellerBikes(sellerId, req.query, req.user || null);
+  const result = await bikeService.getSellerBikes(sellerId, req.query, req.user || null, req.bikeScope || {});
   res.status(200).json({
     status: 'success',
     data: result,
@@ -91,7 +91,7 @@ exports.getSellerListings = catchAsync(async (req, res) => {
 });
 
 exports.updateBike = catchAsync(async (req, res) => {
-  const bike = await bikeService.updateBike(req.params.id, req.user.id, req.user.role, req.body, req.files);
+  const bike = await bikeService.updateBike(req.params.id, req.user.id, req.user.role, req.body, req.files, req.bikeScope || {});
   res.status(200).json({
     status: 'success',
     message: 'Bike updated successfully.',
@@ -103,7 +103,7 @@ exports.updateBike = catchAsync(async (req, res) => {
 });
 
 exports.markAsSold = catchAsync(async (req, res) => {
-  const bike = await bikeService.markAsSold(req.params.id, req.user.id, req.user.role);
+  const bike = await bikeService.markAsSold(req.params.id, req.user.id, req.user.role, req.bikeScope || {});
   res.status(200).json({
     status: 'success',
     message: 'Bike marked as sold.',
@@ -112,7 +112,7 @@ exports.markAsSold = catchAsync(async (req, res) => {
 });
 
 exports.deleteBike = catchAsync(async (req, res) => {
-  const result = await bikeService.deleteBike(req.params.id, req.user.id, req.user.role);
+  const result = await bikeService.deleteBike(req.params.id, req.user.id, req.user.role, req.bikeScope || {});
   res.status(200).json({
     status: 'success',
     ...result,

@@ -576,12 +576,21 @@ Post a two-wheeler purchase requirement and match available dealer inventory.
 
 ## 11. Admin Moderation Endpoints
 
-Dedicated admin routes for two-wheeler catalog and inventory oversight:
+Dedicated admin routes for two-wheeler (non-scooter) catalog and inventory oversight:
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/admin/bikes` | List all bikes with advanced admin filters |
-| `GET` | `/api/v1/admin/bikes/:id` | View full bike audit record |
+| `GET` | `/api/v1/admin/bikes` | List all bikes (excludes `Scooty` scooters) with admin filters |
+| `GET` | `/api/v1/admin/bikes/:id` | View full bike audit record (`404` for scooter IDs) |
 | `POST` | `/api/v1/admin/bikes` | Create official listing on behalf of seller |
-| `PATCH` | `/api/v1/admin/bikes/:id` | Edit details, approve, reject, or feature bike |
-| `DELETE`| `/api/v1/admin/bikes/:id` | Force delete or soft delete bike listing |
+| `PUT` / `PATCH` | `/api/v1/admin/bikes/:id` | Edit details, approve, reject, or feature bike |
+| `PATCH` | `/api/v1/admin/bikes/:id/sell` | Mark bike as sold |
+| `DELETE`| `/api/v1/admin/bikes/:id` | Soft delete bike listing |
+| `GET` | `/api/v1/admin/dealers/:dealerId/bikes` | All non-scooter bikes for a specific dealer |
+| `GET` | `/api/v1/admin/enquiries/bikes` | Buyer leads for bikes only |
+| `GET` | `/api/v1/admin/requirements/bikes` | Buyer requirements for bikes only |
+| `GET` | `/api/v1/admin/reports/bikes` | Flagged reports on bikes only |
+| `GET` | `/api/v1/admin/listings/pending/bikes` | Pending moderation bikes only |
+| `GET` | `/api/v1/admin/traffic/bikes` | Traffic & listing stats for bikes only |
+
+See [ADMIN_API_INTEGRATION_REPORT.md](ADMIN_API_INTEGRATION_REPORT.md) for all overall and category-specific Admin endpoints.

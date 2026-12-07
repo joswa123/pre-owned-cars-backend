@@ -180,7 +180,7 @@ exports.updateCar = catchAsync(async (req, res) => {
   const updateData = req.body;
   const files = req.files;
 
-  const car = await carService.updateCar(id, userId, updateData, files);
+  const car = await carService.updateCar(id, userId, updateData, files, req.user.role);
 
   const { clearCache } = require('../middlewares/cacheMiddleware');
   clearCache('/api/v1/cars');
@@ -253,7 +253,7 @@ exports.deleteCar = catchAsync(async (req, res) => {
   const { id } = req.params;
   const userId = req.user.id;
 
-  await carService.deleteCar(id, userId);
+  await carService.deleteCar(id, userId, req.user.role);
 
   const { clearCache } = require('../middlewares/cacheMiddleware');
   clearCache('/api/v1/cars');

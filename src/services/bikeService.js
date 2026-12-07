@@ -134,12 +134,16 @@ const getCategoryAndTypeIds = async (categorySlug = 'bike', transaction = null) 
 };
 
 const assertCategoryAccess = async (bike, options = {}) => {
-  if (!bike) return;
-  const cfg = resolveCategoryScopeConfig(options?.categorySlug);
-  if (options?.categorySlug && cfg.categorySlug === 'scooty') {
-    const { typeIds } = await getCategoryAndTypeIds('scooty');
-    if (!bike.vehicle_type_id || !typeIds.includes(bike.vehicle_type_id)) {
+  if (!bike || !options?.categorySlug) return;
+  const cfg = resolveCategoryScopeConfig(options.categorySlug);
+  const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+  if (cfg.categorySlug === 'scooty') {
+    if (!bike.vehicle_type_id || !scootyTypeIds.includes(bike.vehicle_type_id)) {
       throw new AppError('Scooter listing not found', 404);
+    }
+  } else if (cfg.categorySlug === 'bike') {
+    if (bike.vehicle_type_id && scootyTypeIds.includes(bike.vehicle_type_id)) {
+      throw new AppError('Bike listing not found', 404);
     }
   }
 };

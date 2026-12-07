@@ -90,7 +90,7 @@ const leadBikeInclude = {
   as: 'bike',
   required: false,
   paranoid: false,
-  attributes: ['id', 'user_id', 'year', 'price', 'status', 'brand_id', 'model_id', 'views_count', 'title'],
+  attributes: ['id', 'user_id', 'year', 'price', 'status', 'brand_id', 'model_id', 'vehicle_type_id', 'views_count', 'title'],
   include: [
     { model: Brand, as: 'brand', attributes: ['id', 'name'] },
     { model: Model, as: 'bikeModel', attributes: ['id', 'name'] },
@@ -1475,13 +1475,16 @@ exports.unlockLead = async (leadId, sellerId) => {
 
 /**
  * Admin: Get all leads with filters & search
+ * Supports category / target_type: 'car' | 'commercial' | 'bike' | 'scooter' | 'all'
  */
 exports.getAllLeadsForAdmin = async (filters = {}) => {
-  const page = parseInt(filters.page) || 1;
-  const limit = parseInt(filters.limit) || 20;
+  const { normalizeAdminCategory, getScooterTypeIds, buildBikeCategoryScopeCondition } = require('../utils/adminCategoryHelper');
+  const page = parseInt(filters.page, 10) || 1;
+  const limit = parseInt(filters.limit, 10) || 20;
   const offset = (page - 1) * limit;
 
   const where = {};
+  const andConditions = [];
 
   if (filters.status) {
     where.status = filters.status;
@@ -1491,21 +1494,32 @@ exports.getAllLeadsForAdmin = async (filters = {}) => {
     where.seller_id = filters.seller_id;
   }
 
-  const rawTargetType = filters.target_type || filters.type || filters.targetType || null;
-  const targetType = (rawTargetType && rawTargetType !== 'all') ? rawTargetType.toLowerCase() : null;
-  if (targetType) {
-    if (targetType === 'commercial') {
+  const rawCategory = filters.category || filters.target_type || filters.type || filters.targetType || null;
+  const category = normalizeAdminCategory(rawCategory);
+  let bikeInclude = leadBikeInclude;
+
+  if (category && category !== 'all') {
+    if (category === 'commercial') {
       where.target_type = 'commercial';
-    } else if (targetType === 'car') {
-      where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
-    } else {
-      where.target_type = targetType;
+    } else if (category === 'car') {
+      andConditions.push({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] });
+    } else if (category === 'scooter' || category === 'bike') {
+      where.target_type = 'bike';
+      const scootyTypeIds = await getScooterTypeIds();
+      const bikeScope = buildBikeCategoryScopeCondition(category, scootyTypeIds);
+      if (bikeScope) {
+        bikeInclude = {
+          ...leadBikeInclude,
+          where: bikeScope,
+          required: true,
+        };
+      }
     }
   }
 
   const vehicleId = filters.target_id || filters.car_id;
   if (vehicleId) {
-    where[Op.or] = [{ car_id: vehicleId }, { target_id: vehicleId }];
+    andConditions.push({ [Op.or]: [{ car_id: vehicleId }, { target_id: vehicleId }] });
   }
 
   if (filters.start_date || filters.end_date) {
@@ -1519,33 +1533,43 @@ exports.getAllLeadsForAdmin = async (filters = {}) => {
   }
 
   if (filters.search) {
-    where[Op.or] = [
-      { buyer_name: { [Op.like]: `%${filters.search}%` } },
-      { buyer_phone: { [Op.like]: `%${filters.search}%` } },
-      { buyer_email: { [Op.like]: `%${filters.search}%` } },
-      { contact_phone: { [Op.like]: `%${filters.search}%` } },
-    ];
+    andConditions.push({
+      [Op.or]: [
+        { buyer_name: { [Op.like]: `%${filters.search}%` } },
+        { buyer_phone: { [Op.like]: `%${filters.search}%` } },
+        { buyer_email: { [Op.like]: `%${filters.search}%` } },
+        { contact_phone: { [Op.like]: `%${filters.search}%` } },
+      ],
+    });
   }
+
+  if (andConditions.length === 1) {
+    Object.assign(where, andConditions[0]);
+  } else if (andConditions.length > 1) {
+    where[Op.and] = andConditions;
+  }
+
+  const includes = [
+    leadCarInclude,
+    leadCommercialInclude,
+    bikeInclude,
+    {
+      model: User,
+      as: 'seller',
+      attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city', 'state', 'profile_picture'],
+    },
+    {
+      model: User,
+      as: 'buyer',
+      attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city', 'state', 'profile_picture'],
+    },
+  ];
 
   const { count, rows } = await Lead.findAndCountAll({
     where,
     distinct: true,
     col: 'id',
-    include: [
-      leadCarInclude,
-      leadCommercialInclude,
-      leadBikeInclude,
-      {
-        model: User,
-        as: 'seller',
-        attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city', 'state', 'profile_picture'],
-      },
-      {
-        model: User,
-        as: 'buyer',
-        attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city', 'state', 'profile_picture'],
-      },
-    ],
+    include: includes,
     order: [['created_at', 'DESC']],
     limit,
     offset,
@@ -1555,7 +1579,8 @@ exports.getAllLeadsForAdmin = async (filters = {}) => {
     total: count,
     page,
     limit,
-    totalPages: Math.ceil(count / limit),
+    totalPages: Math.ceil(count / limit) || 1,
+    ...(category && category !== 'all' ? { category } : {}),
     leads: rows.map(formatLead),
   };
 };

@@ -716,11 +716,13 @@ exports.deleteRequirement = async (requirementId, userId) => {
  * Admin view: Fetch all requirements with status, user, and date range filters
  */
 exports.getAllRequirementsForAdmin = async (filters = {}) => {
-  const limit = parseInt(filters.limit) || 20;
-  const page = parseInt(filters.page) || 1;
+  const { normalizeAdminCategory, getScooterTypeIds, buildBikeCategoryScopeCondition } = require('../utils/adminCategoryHelper');
+  const limit = parseInt(filters.limit, 10) || 20;
+  const page = parseInt(filters.page, 10) || 1;
   const offset = (page - 1) * limit;
 
   const where = {};
+  const andConditions = [];
 
   if (filters.status && filters.status !== 'all') {
     const s = String(filters.status).toLowerCase();
@@ -728,10 +730,12 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
       where.status = 'active';
       where.expiry_date = { [Op.gt]: new Date() };
     } else if (s === 'inactive' || s === 'expired') {
-      where[Op.or] = [
-        { status: 'expired' },
-        { status: 'active', expiry_date: { [Op.lte]: new Date() } },
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { status: 'expired' },
+          { status: 'active', expiry_date: { [Op.lte]: new Date() } },
+        ],
+      });
     } else if (s === 'bought' || s === 'sold') {
       where.status = 'bought';
     } else if (s === 'deleted') {
@@ -741,15 +745,20 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
     }
   }
 
-  const rawTargetType = filters.target_type || filters.type || filters.targetType || null;
-  const normTargetType = normalizeTargetTypeFilter(rawTargetType);
-  if (normTargetType && normTargetType !== 'all') {
-    if (normTargetType === 'commercial') {
+  const rawCategory = filters.category || filters.target_type || filters.type || filters.targetType || null;
+  const category = normalizeAdminCategory(rawCategory);
+  if (category && category !== 'all') {
+    if (category === 'commercial') {
       where.target_type = 'commercial';
-    } else if (normTargetType === 'car') {
-      where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
-    } else {
-      where.target_type = normTargetType;
+    } else if (category === 'car') {
+      andConditions.push({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] });
+    } else if (category === 'scooter' || category === 'bike') {
+      where.target_type = 'bike';
+      const scootyTypeIds = await getScooterTypeIds();
+      const bikeScope = buildBikeCategoryScopeCondition(category, scootyTypeIds);
+      if (bikeScope) {
+        andConditions.push(bikeScope);
+      }
     }
   }
 
@@ -762,6 +771,10 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
     where.created_at = {};
     if (filters.start_date) where.created_at[Op.gte] = new Date(filters.start_date);
     if (filters.end_date) where.created_at[Op.lte] = new Date(filters.end_date);
+  }
+
+  if (andConditions.length > 0) {
+    where[Op.and] = andConditions;
   }
 
   const { count, rows } = await Requirement.findAndCountAll({
@@ -780,7 +793,8 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
     requirements: rows.map(formatRequirement),
     page,
     limit,
-    totalPages: Math.ceil(count / limit),
+    totalPages: Math.ceil(count / limit) || 1,
+    ...(category && category !== 'all' ? { category } : {}),
   };
 };
 

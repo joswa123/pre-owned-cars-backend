@@ -206,3 +206,26 @@ When integrating Wishlist, Reports, Views, Leads, or Requirements directly via u
 * `"target_type": "bike"`
 * `"target_id": "<scooter_uuid>"`
 * For Requirements, include the scooter's `vehicle_type_id` (e.g. `petrol-scooters` or `electric-scooters` UUID) so requirement alerts and `?category=scooters` dashboard counts stay scoped to scooters.
+
+---
+
+## 11. Admin Moderation & Category-Isolated Endpoints
+
+All scooter admin endpoints strictly scope to `Scooty` types (returning `404` for Motorcycle IDs):
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/admin/scooters` *(alias `/admin/scooty`)* | List all scooters with admin filters |
+| `GET` | `/api/v1/admin/scooters/:id` | Single scooter detail (`404` for motorcycle IDs) |
+| `POST` | `/api/v1/admin/scooters` | Create scooter listing |
+| `PUT` / `PATCH` | `/api/v1/admin/scooters/:id` | Update scooter listing |
+| `PATCH` | `/api/v1/admin/scooters/:id/sell` | Mark scooter as sold |
+| `DELETE` | `/api/v1/admin/scooters/:id` | Soft delete scooter listing |
+| `GET` | `/api/v1/admin/dealers/:dealerId/scooters` | All scooters belonging to a dealer |
+| `GET` | `/api/v1/admin/enquiries/scooters` | Buyer leads for scooters only |
+| `GET` | `/api/v1/admin/requirements/scooters` | Buyer requirements for scooters only |
+| `GET` | `/api/v1/admin/reports/scooters` | Flagged reports on scooters only |
+| `GET` | `/api/v1/admin/listings/pending/scooters` | Pending moderation scooters only |
+| `GET` | `/api/v1/admin/traffic/scooters` | Traffic & listing stats for scooters only |
+
+See [ADMIN_API_INTEGRATION_REPORT.md](ADMIN_API_INTEGRATION_REPORT.md) for the complete Admin API specification.

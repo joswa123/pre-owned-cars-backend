@@ -1759,11 +1759,11 @@ exports.getUserCars = async (userId, options = {}) => {
 /**
  * Update car listing
  */
-exports.updateCar = async (carId, userId, updateData, files) => {
+exports.updateCar = async (carId, userId, updateData, files, userRole = null) => {
   const transaction = await sequelize.transaction();
   try {
     const car = await Car.findOne({
-      where: { id: carId, user_id: userId },
+      where: userRole === 'admin' ? { id: carId } : { id: carId, user_id: userId },
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
@@ -2211,14 +2211,16 @@ exports.markCarAsSold = async (carId, userId, userRole = null) => {
 /**
  * Delete car listing (Soft Delete)
  */
-exports.deleteCar = async (carId, userId) => {
-  const car = await Car.findOne({ where: { id: carId, user_id: userId } });
+exports.deleteCar = async (carId, userId, userRole = null) => {
+  const car = await Car.findOne({
+    where: userRole === 'admin' ? { id: carId } : { id: carId, user_id: userId },
+  });
   if (!car) throw new AppError('Car not found or unauthorized.', 404);
 
   // Soft delete: update status and set deleted_at
   await car.update({ status: 'deleted', deleted_at: new Date() });
 
-  await invalidateCarCaches(carId, userId);
+  await invalidateCarCaches(carId, car.user_id);
 
   return { success: true };
 };
