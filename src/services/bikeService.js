@@ -58,7 +58,11 @@ const clearCachePattern = async (pattern) => {
   }
 };
 
+const CATEGORY_TYPE_CACHE = new Map();
+const CATEGORY_TYPE_TTL_MS = 60 * 1000;
+
 const invalidateBikeCaches = async (bikeId = null, userId = null) => {
+  CATEGORY_TYPE_CACHE.clear();
   try {
     if (bikeId) {
       await clearCache(`bike:${bikeId}`);
@@ -118,19 +122,34 @@ const resolveCategoryScopeConfig = (categorySlug = 'bike') => {
 
 const getCategoryAndTypeIds = async (categorySlug = 'bike', transaction = null) => {
   const cfg = resolveCategoryScopeConfig(categorySlug);
+  const cacheKey = cfg.categorySlug;
+
+  if (!transaction) {
+    const cached = CATEGORY_TYPE_CACHE.get(cacheKey);
+    if (cached && Date.now() - cached.ts < CATEGORY_TYPE_TTL_MS) {
+      return cached.value;
+    }
+  }
+
   const category = await Category.findOne({
     where: { slug: cfg.categorySlug },
     attributes: ['id', 'name', 'slug'],
     ...(transaction ? { transaction } : {}),
   });
-  if (!category) return { cfg, category: null, typeIds: [], types: [] };
+  if (!category) {
+    const emptyResult = { cfg, category: null, typeIds: [], types: [] };
+    if (!transaction) CATEGORY_TYPE_CACHE.set(cacheKey, { ts: Date.now(), value: emptyResult });
+    return emptyResult;
+  }
   const types = await CarType.findAll({
     where: { is_active: true, category_id: category.id },
     attributes: ['id', 'name', 'slug', 'order'],
     order: [['order', 'ASC'], ['name', 'ASC']],
     ...(transaction ? { transaction } : {}),
   });
-  return { cfg, category, types, typeIds: types.map((t) => t.id) };
+  const result = { cfg, category, types, typeIds: types.map((t) => t.id) };
+  if (!transaction) CATEGORY_TYPE_CACHE.set(cacheKey, { ts: Date.now(), value: result });
+  return result;
 };
 
 const assertCategoryAccess = async (bike, options = {}) => {
@@ -785,27 +804,24 @@ exports.getBikes = async (filters = {}, page = 1, limit = 20, sortBy = 'created_
 
   if (rawCategoryScope) {
     const scopeCfg = resolveCategoryScopeConfig(rawCategoryScope);
+    const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
     if (scopeCfg.categorySlug === 'scooty') {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
       if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
         where.vehicle_type_id = explicitVtId && scootyTypeIds.includes(explicitVtId) ? explicitVtId : null;
       } else {
         where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
       }
     } else if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
-      where.vehicle_type_id = explicitVtId;
-    } else {
+      where.vehicle_type_id = explicitVtId && !scootyTypeIds.includes(explicitVtId) ? explicitVtId : null;
+    } else if (scootyTypeIds.length > 0) {
       // Exclude Scooty-category listings when querying /api/v1/bikes
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
-      if (scootyTypeIds.length > 0) {
-        where[Op.and] = where[Op.and] || [];
-        where[Op.and].push({
-          [Op.or]: [
-            { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
-            { vehicle_type_id: { [Op.is]: null } },
-          ],
-        });
-      }
+      where[Op.and] = where[Op.and] || [];
+      where[Op.and].push({
+        [Op.or]: [
+          { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+          { vehicle_type_id: { [Op.is]: null } },
+        ],
+      });
     }
   } else if (filters.vehicle_type_id || filters.vehicle_type || filters.vehicleType) {
     where.vehicle_type_id = explicitVtId;
@@ -986,24 +1002,19 @@ exports.getSellerBikes = async (sellerId, query = {}, viewerUser = null, options
     where.status = { [Op.ne]: 'deleted' };
   }
 
-  const rawCategoryScope = options?.categorySlug || query.categorySlug || null;
-  if (rawCategoryScope) {
-    const scopeCfg = resolveCategoryScopeConfig(rawCategoryScope);
-    if (scopeCfg.categorySlug === 'scooty') {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
-      where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
-    } else if (scopeCfg.categorySlug === 'bike') {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
-      if (scootyTypeIds.length > 0) {
-        where[Op.and] = where[Op.and] || [];
-        where[Op.and].push({
-          [Op.or]: [
-            { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
-            { vehicle_type_id: { [Op.is]: null } },
-          ],
-        });
-      }
-    }
+  const rawCategoryScope = options?.categorySlug || query.categorySlug || 'bike';
+  const scopeCfg = resolveCategoryScopeConfig(rawCategoryScope);
+  const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
+  if (scopeCfg.categorySlug === 'scooty') {
+    where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
+  } else if (scootyTypeIds.length > 0) {
+    where[Op.and] = where[Op.and] || [];
+    where[Op.and].push({
+      [Op.or]: [
+        { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+        { vehicle_type_id: { [Op.is]: null } },
+      ],
+    });
   }
 
   const { count, rows } = await Bike.unscoped().findAndCountAll({
@@ -1329,14 +1340,17 @@ exports.getSimilarBikes = async (bikeId, limit = 4, viewerUserId = null, options
 
   if (options?.categorySlug) {
     const scopeCfg = resolveCategoryScopeConfig(options.categorySlug);
+    const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
     if (scopeCfg.categorySlug === 'scooty') {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
       where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
-    } else {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
-      if (scootyTypeIds.length > 0) {
-        where.vehicle_type_id = { [Op.or]: [{ [Op.notIn]: scootyTypeIds }, { [Op.is]: null }] };
-      }
+    } else if (scootyTypeIds.length > 0) {
+      where[Op.and] = where[Op.and] || [];
+      where[Op.and].push({
+        [Op.or]: [
+          { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+          { vehicle_type_id: { [Op.is]: null } },
+        ],
+      });
     }
   }
 
@@ -1357,14 +1371,17 @@ exports.getRecommendedBikes = async (excludeBikeId = null, limit = 4, viewerUser
 
   if (options?.categorySlug) {
     const scopeCfg = resolveCategoryScopeConfig(options.categorySlug);
+    const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
     if (scopeCfg.categorySlug === 'scooty') {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
       where.vehicle_type_id = scootyTypeIds.length > 0 ? { [Op.in]: scootyTypeIds } : null;
-    } else {
-      const { typeIds: scootyTypeIds } = await getCategoryAndTypeIds('scooty');
-      if (scootyTypeIds.length > 0) {
-        where.vehicle_type_id = { [Op.or]: [{ [Op.notIn]: scootyTypeIds }, { [Op.is]: null }] };
-      }
+    } else if (scootyTypeIds.length > 0) {
+      where[Op.and] = where[Op.and] || [];
+      where[Op.and].push({
+        [Op.or]: [
+          { vehicle_type_id: { [Op.notIn]: scootyTypeIds } },
+          { vehicle_type_id: { [Op.is]: null } },
+        ],
+      });
     }
   }
 

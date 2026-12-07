@@ -347,7 +347,7 @@ exports.getDealerBikes = catchAsync(async (req, res) => {
   const bikeService = require('../services/bikeService');
   const { dealer, dealerProfile, cityDetail, districtDetail, stateDetail, locationText, showroomLocation } = await loadDealerContext(dealerId);
 
-  const filters = { ...req.query, dealer_id: dealerId };
+  const filters = { categorySlug: 'bike', ...req.query, dealer_id: dealerId };
   if (!isOwner) {
     filters.status = 'active';
   }

@@ -2,8 +2,11 @@ const bikeService = require('../services/bikeService');
 const { catchAsync, AppError } = require('../utils/errorHandler');
 const { queryBikeSchema } = require('../validations/bikeValidation');
 
+const BIKE_SCOPE = { categorySlug: 'bike' };
+const getScope = (req) => req.bikeScope || BIKE_SCOPE;
+
 exports.createBike = catchAsync(async (req, res) => {
-  const bike = await bikeService.createBike(req.user.id, req.user.role, req.body, req.files, req.bikeScope || {});
+  const bike = await bikeService.createBike(req.user.id, req.user.role, req.body, req.files, getScope(req));
   res.status(201).json({
     status: 'success',
     success: true,
@@ -43,7 +46,7 @@ exports.getBikes = catchAsync(async (req, res) => {
   } = cleanedQuery;
 
   const result = await bikeService.getBikes(
-    { categorySlug: 'bike', ...rawFilters },
+    { ...rawFilters, ...getScope(req) },
     Number(page),
     Number(limit),
     sort_by || sortBy,
@@ -59,7 +62,7 @@ exports.getBikes = catchAsync(async (req, res) => {
 });
 
 exports.getBikeById = catchAsync(async (req, res) => {
-  const bike = await bikeService.getBikeById(req.params.id, req.user || null, req.bikeScope || {});
+  const bike = await bikeService.getBikeById(req.params.id, req.user || null, getScope(req));
   res.status(200).json({
     status: 'success',
     data: {
@@ -70,7 +73,7 @@ exports.getBikeById = catchAsync(async (req, res) => {
 });
 
 exports.getUserBikes = catchAsync(async (req, res) => {
-  const result = await bikeService.getSellerBikes(req.user.id, req.query, req.user, req.bikeScope || {});
+  const result = await bikeService.getSellerBikes(req.user.id, req.query, req.user, getScope(req));
   res.status(200).json({
     status: 'success',
     data: result,
@@ -83,7 +86,7 @@ exports.getSellerListings = catchAsync(async (req, res) => {
     if (!req.user?.id) throw new AppError('You are not logged in. Please log in.', 401);
     sellerId = req.user.id;
   }
-  const result = await bikeService.getSellerBikes(sellerId, req.query, req.user || null, req.bikeScope || {});
+  const result = await bikeService.getSellerBikes(sellerId, req.query, req.user || null, getScope(req));
   res.status(200).json({
     status: 'success',
     data: result,
@@ -91,7 +94,7 @@ exports.getSellerListings = catchAsync(async (req, res) => {
 });
 
 exports.updateBike = catchAsync(async (req, res) => {
-  const bike = await bikeService.updateBike(req.params.id, req.user.id, req.user.role, req.body, req.files, req.bikeScope || {});
+  const bike = await bikeService.updateBike(req.params.id, req.user.id, req.user.role, req.body, req.files, getScope(req));
   res.status(200).json({
     status: 'success',
     message: 'Bike updated successfully.',
@@ -103,7 +106,7 @@ exports.updateBike = catchAsync(async (req, res) => {
 });
 
 exports.markAsSold = catchAsync(async (req, res) => {
-  const bike = await bikeService.markAsSold(req.params.id, req.user.id, req.user.role, req.bikeScope || {});
+  const bike = await bikeService.markAsSold(req.params.id, req.user.id, req.user.role, getScope(req));
   res.status(200).json({
     status: 'success',
     message: 'Bike marked as sold.',
@@ -112,7 +115,7 @@ exports.markAsSold = catchAsync(async (req, res) => {
 });
 
 exports.deleteBike = catchAsync(async (req, res) => {
-  const result = await bikeService.deleteBike(req.params.id, req.user.id, req.user.role, req.bikeScope || {});
+  const result = await bikeService.deleteBike(req.params.id, req.user.id, req.user.role, getScope(req));
   res.status(200).json({
     status: 'success',
     ...result,
@@ -120,7 +123,7 @@ exports.deleteBike = catchAsync(async (req, res) => {
 });
 
 exports.addImages = catchAsync(async (req, res) => {
-  const images = await bikeService.addImages(req.params.id, req.user.id, req.user.role, req.files, req.body);
+  const images = await bikeService.addImages(req.params.id, req.user.id, req.user.role, req.files, req.body, getScope(req));
   res.status(201).json({
     status: 'success',
     message: 'Images added successfully.',
@@ -129,7 +132,7 @@ exports.addImages = catchAsync(async (req, res) => {
 });
 
 exports.deleteImage = catchAsync(async (req, res) => {
-  const result = await bikeService.deleteImage(req.params.id, req.params.imageId, req.user.id, req.user.role);
+  const result = await bikeService.deleteImage(req.params.id, req.params.imageId, req.user.id, req.user.role, getScope(req));
   res.status(200).json({
     status: 'success',
     ...result,
@@ -137,7 +140,7 @@ exports.deleteImage = catchAsync(async (req, res) => {
 });
 
 exports.setPrimaryImage = catchAsync(async (req, res) => {
-  const result = await bikeService.setPrimaryImage(req.params.id, req.params.imageId, req.user.id, req.user.role);
+  const result = await bikeService.setPrimaryImage(req.params.id, req.params.imageId, req.user.id, req.user.role, getScope(req));
   res.status(200).json({
     status: 'success',
     ...result,
@@ -145,47 +148,48 @@ exports.setPrimaryImage = catchAsync(async (req, res) => {
 });
 
 exports.uploadVideo = catchAsync(async (req, res) => {
-  const result = await bikeService.uploadVideo(req.params.id, req.user.id, req.user.role, req.file);
+  const result = await bikeService.uploadVideo(req.params.id, req.user.id, req.user.role, req.file, getScope(req));
   res.status(200).json({ status: 'success', data: result });
 });
 
 exports.uploadAudio = catchAsync(async (req, res) => {
-  const result = await bikeService.uploadAudio(req.params.id, req.user.id, req.user.role, req.file);
+  const result = await bikeService.uploadAudio(req.params.id, req.user.id, req.user.role, req.file, getScope(req));
   res.status(200).json({ status: 'success', data: result });
 });
 
 exports.getSimilarRecommended = catchAsync(async (req, res) => {
   const bikeId = req.query.bikeId || req.query.vehicleId || req.query.id || req.params.id || null;
   const limit = req.query.limit || 4;
-  const result = await bikeService.getSimilarRecommended(bikeId, limit, req.user?.id || null);
+  const result = await bikeService.getSimilarRecommended(bikeId, limit, req.user?.id || null, getScope(req));
   res.status(200).json({ status: 'success', data: result });
 });
 
 exports.getSimilarBikes = catchAsync(async (req, res) => {
   const bikeId = req.params.id || req.query.bikeId || req.query.id;
   const limit = req.query.limit || 4;
-  const result = await bikeService.getSimilarBikes(bikeId, limit, req.user?.id || null);
+  const result = await bikeService.getSimilarBikes(bikeId, limit, req.user?.id || null, getScope(req));
   res.status(200).json({ status: 'success', data: { bikes: result } });
 });
 
 exports.getRecommended = catchAsync(async (req, res) => {
   const bikeId = req.params.id || req.query.bikeId || req.query.id || null;
   const limit = req.query.limit || 4;
-  const result = await bikeService.getRecommendedBikes(bikeId, limit, req.user?.id || null);
+  const result = await bikeService.getRecommendedBikes(bikeId, limit, req.user?.id || null, getScope(req));
   res.status(200).json({ status: 'success', data: { bikes: result } });
 });
 
 exports.recordView = catchAsync(async (req, res) => {
-  const result = await bikeService.recordView(req.params.id, req.user ? req.user.id : null);
+  const result = await bikeService.recordView(req.params.id, req.user ? req.user.id : null, getScope(req));
   res.status(200).json({ status: 'success', message: 'View recorded successfully.', data: result });
 });
 
 exports.enquire = catchAsync(async (req, res) => {
+  const bike = await bikeService.getBikeById(req.params.id, req.user || null, getScope(req));
   const leadService = require('../services/leadService');
   const source = req.body.source || (['call', 'whatsapp', 'message'].includes(req.body.type) ? req.body.type : 'message');
   const lead = await leadService.createLead(req.user.id, {
     ...req.body,
-    target_id: req.params.id,
+    target_id: bike.id,
     target_type: 'bike',
     source,
   });
@@ -197,20 +201,27 @@ exports.enquire = catchAsync(async (req, res) => {
 });
 
 exports.getBikeTypes = catchAsync(async (req, res) => {
-  const types = await bikeService.getBikeVehicleTypesWithCounts(req.query);
+  const types = await bikeService.getBikeVehicleTypesWithCounts({
+    ...req.query,
+    ...getScope(req),
+  });
   res.status(200).json({ status: 'success', data: types });
 });
 
 exports.getBikeBrands = catchAsync(async (req, res) => {
   const brands = await bikeService.getBikeBrandsWithCounts({
     ...req.query,
+    ...getScope(req),
     vehicle_type_id: req.params.vehicleTypeId || req.params.typeId || req.query.vehicle_type_id || req.query.vehicleTypeId || req.query.type_id,
   });
   res.status(200).json({ status: 'success', data: brands });
 });
 
 exports.getBikeModels = catchAsync(async (req, res) => {
-  const result = await bikeService.getBikeModelsByBrand(req.params.brandId, req.query);
+  const result = await bikeService.getBikeModelsByBrand(req.params.brandId, {
+    ...req.query,
+    ...getScope(req),
+  });
   res.status(200).json({
     status: 'success',
     data: result.models,

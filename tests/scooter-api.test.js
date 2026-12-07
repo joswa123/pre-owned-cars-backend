@@ -253,15 +253,53 @@ describe('Scooter APIs, Taxonomy Cleanup & Category Isolation', () => {
       const bikeIds = bikeListRes.body.data.bikes.map((b) => b.id);
       expect(bikeIds).toContain(createdMotorcycleId);
       expect(bikeIds).not.toContain(createdScooterId);
+
+      // /api/v1/bikes?vehicle_type_id=<scootyTypeId> must NOT leak scooters
+      const bikeScooterTypeFilterRes = await request(app).get(`/api/v1/bikes?vehicle_type_id=${petrolScooterType.id}`);
+      expect(bikeScooterTypeFilterRes.status).toBe(200);
+      expect(bikeScooterTypeFilterRes.body.data.bikes).toHaveLength(0);
+
+      // /api/v1/bikes/me returns ONLY motorcycles, /api/v1/scooters/me returns ONLY scooters
+      const [bikesMeRes, scootersMeRes] = await Promise.all([
+        request(app).get('/api/v1/bikes/me').set('Authorization', `Bearer ${sellerToken}`),
+        request(app).get('/api/v1/scooters/me').set('Authorization', `Bearer ${sellerToken}`),
+      ]);
+      expect(bikesMeRes.status).toBe(200);
+      expect(bikesMeRes.body.data.bikes.map((b) => b.id)).toContain(createdMotorcycleId);
+      expect(bikesMeRes.body.data.bikes.map((b) => b.id)).not.toContain(createdScooterId);
+
+      expect(scootersMeRes.status).toBe(200);
+      expect(scootersMeRes.body.data.scooters.map((s) => s.id)).toContain(createdScooterId);
+      expect(scootersMeRes.body.data.scooters.map((s) => s.id)).not.toContain(createdMotorcycleId);
+
+      // /api/v1/bikes/seller/:id and /api/v1/scooters/seller/:id enforce same isolation
+      const [bikesSellerRes, scootersSellerRes] = await Promise.all([
+        request(app).get(`/api/v1/bikes/seller/${sellerUser.id}`),
+        request(app).get(`/api/v1/scooters/seller/${sellerUser.id}`),
+      ]);
+      expect(bikesSellerRes.status).toBe(200);
+      expect(bikesSellerRes.body.data.bikes.map((b) => b.id)).toContain(createdMotorcycleId);
+      expect(bikesSellerRes.body.data.bikes.map((b) => b.id)).not.toContain(createdScooterId);
+
+      expect(scootersSellerRes.status).toBe(200);
+      expect(scootersSellerRes.body.data.scooters.map((s) => s.id)).toContain(createdScooterId);
+      expect(scootersSellerRes.body.data.scooters.map((s) => s.id)).not.toContain(createdMotorcycleId);
     });
 
-    it('GET /api/v1/scooters/:id returns 404 for a Motorcycle ID and 200 for a Scooter ID', async () => {
-      const wrongRes = await request(app).get(`/api/v1/scooters/${createdMotorcycleId}`);
-      expect(wrongRes.status).toBe(404);
+    it('GET /api/v1/scooters/:id rejects Motorcycle IDs and GET /api/v1/bikes/:id rejects Scooter IDs', async () => {
+      const wrongScooterRes = await request(app).get(`/api/v1/scooters/${createdMotorcycleId}`);
+      expect(wrongScooterRes.status).toBe(404);
+
+      const wrongBikeRes = await request(app).get(`/api/v1/bikes/${createdScooterId}`);
+      expect(wrongBikeRes.status).toBe(404);
 
       const okRes = await request(app).get(`/api/v1/scooters/${createdScooterId}`);
       expect(okRes.status).toBe(200);
       expect(okRes.body.data.scooter.id).toBe(createdScooterId);
+
+      const okBikeRes = await request(app).get(`/api/v1/bikes/${createdMotorcycleId}`);
+      expect(okBikeRes.status).toBe(200);
+      expect(okBikeRes.body.data.bike.id).toBe(createdMotorcycleId);
     });
 
     it('Views, Enquiries (Leads), and Dashboard ?category=scooters sync without altering Bike/Car counts', async () => {

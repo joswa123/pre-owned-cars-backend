@@ -57,6 +57,7 @@ const CATEGORY_SEGMENTS = [
 ];
 
 // ── Traffic & Stats (Overall & Category-Specific) ─────────────────────────────
+router.get('/stats', adminController.getTrafficStats);
 router.get('/traffic', adminController.getTrafficStats);
 CATEGORY_SEGMENTS.forEach(({ segment, category }) => {
   router.get(`/traffic/${segment}`, withCategoryParam(category), adminController.getTrafficStats);
@@ -133,6 +134,7 @@ router.patch(
   carController.updateCar
 );
 router.patch('/cars/:id/status', carController.updateCarStatus);
+router.put('/cars/:id/status', carController.updateCarStatus);
 router.patch('/cars/:id/featured', carController.toggleFeatured);
 router.delete('/cars/:id', carController.deleteCar);
 

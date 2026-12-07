@@ -364,4 +364,35 @@ describe('Admin Category-Isolated & Overall Endpoints', () => {
     expect(repScooters.body.data.reports.some((r) => r.target_id === bikeRecord.id)).toBe(false);
     expect(repScooterUnread.body.data.count).toBeGreaterThanOrEqual(1);
   });
+
+  test('Admin /stats alias and PUT/PATCH /cars/:id/status + /scooters CRUD endpoints respond properly', async () => {
+    const [statsRes, trafficRes, scootersRes, bikesRes, commRes, carsRes] = await Promise.all([
+      request(app).get('/api/v1/admin/stats').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/v1/admin/traffic').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/v1/admin/scooters').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/v1/admin/bikes').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/v1/admin/commercial').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/v1/admin/cars').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+
+    expect(statsRes.status).toBe(200);
+    expect(trafficRes.status).toBe(200);
+    expect(scootersRes.status).toBe(200);
+    expect(bikesRes.status).toBe(200);
+    expect(commRes.status).toBe(200);
+    expect(carsRes.status).toBe(200);
+
+    // Verify both PUT and PATCH work on /api/v1/admin/cars/:id/status
+    const patchRes = await request(app)
+      .patch(`/api/v1/admin/cars/${carRecord.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'active' });
+    expect(patchRes.status).toBe(200);
+
+    const putRes = await request(app)
+      .put(`/api/v1/admin/cars/${carRecord.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'active' });
+    expect(putRes.status).toBe(200);
+  });
 });
