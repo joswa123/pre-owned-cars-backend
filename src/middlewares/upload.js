@@ -146,16 +146,38 @@ const IMAGE_UPLOAD_TRANSFORMATION = [
  * Creates an in-memory stream-consuming mock storage for automated test suites
  * that send dummy text strings for video/audio.
  */
+function resolveMediaFolderContext(req) {
+  const isSparePart = req.baseUrl?.includes('spare-parts') || req.originalUrl?.includes('spare-parts') || Boolean(req.sparePartId);
+  const isBike = req.baseUrl?.includes('bikes') || req.originalUrl?.includes('bikes') || req.baseUrl?.includes('scooters') || req.originalUrl?.includes('scooters') || Boolean(req.bikeId);
+  const isCommercial = req.baseUrl?.includes('commercial') || req.originalUrl?.includes('commercial') || Boolean(req.commercialVehicleId);
+
+  if (isSparePart) {
+    const entityId = req.sparePartId || req.params?.id || req.body?.spare_part_id || crypto.randomUUID();
+    req.sparePartId = entityId;
+    return { entityFolder: 'spare-parts', entityId, imagePrefix: 'spare-part' };
+  }
+  if (isBike) {
+    const entityId = req.bikeId || req.params?.id || req.body?.bike_id || crypto.randomUUID();
+    req.bikeId = entityId;
+    return { entityFolder: 'bikes', entityId, imagePrefix: 'bike' };
+  }
+  if (isCommercial) {
+    const entityId = req.commercialVehicleId || req.params?.id || req.body?.commercial_vehicle_id || crypto.randomUUID();
+    req.commercialVehicleId = entityId;
+    return { entityFolder: 'commercial', entityId, imagePrefix: 'commercial' };
+  }
+  const entityId = req.carId || req.params?.id || req.body?.car_id || crypto.randomUUID();
+  req.carId = entityId;
+  return { entityFolder: 'cars', entityId, imagePrefix: 'media' };
+}
+
 function createTestMediaStorage(resourceType) {
   return {
     _handleFile(req, file, cb) {
       file.stream.resume(); // Drain stream in memory
-      const isCommercial = req.baseUrl?.includes('commercial') || req.originalUrl?.includes('commercial') || req.commercialVehicleId;
-      const isBike = req.baseUrl?.includes('bikes') || req.originalUrl?.includes('bikes') || req.bikeId;
-      const entityFolder = isBike ? 'bikes' : (isCommercial ? 'commercial' : 'cars');
-      const entityId = req.bikeId || req.commercialVehicleId || req.carId || req.params?.id || crypto.randomUUID();
+      const { entityFolder, entityId, imagePrefix } = resolveMediaFolderContext(req);
       const uuid = crypto.randomUUID();
-      const prefix = file.fieldname === 'video' ? 'video' : (file.fieldname === 'audio' ? 'audio' : (isBike ? 'bike' : (isCommercial ? 'commercial' : 'media')));
+      const prefix = file.fieldname === 'video' ? 'video' : (file.fieldname === 'audio' ? 'audio' : imagePrefix);
       const ext = file.fieldname === 'video' ? 'mp4' : (file.fieldname === 'audio' ? 'mp3' : 'png');
       const publicId = `autodeal4u/${entityFolder}/${entityId}/${prefix}-${uuid}`;
       const secureUrl = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME || 'fub1whjx'}/${resourceType}/upload/v${Date.now()}/${publicId}.${ext}`;
@@ -180,13 +202,10 @@ const videoStorage = isTestEnv
   : new CloudinaryStorage({
       cloudinary,
       params: async (req, file) => {
-        const isCommercial = req.baseUrl?.includes('commercial') || req.originalUrl?.includes('commercial') || req.commercialVehicleId;
-        const baseFolder = isCommercial ? 'commercial' : 'cars';
-        const entityId = req.commercialVehicleId || req.carId || req.params?.id || req.body?.commercial_vehicle_id || req.body?.car_id || crypto.randomUUID();
-        if (isCommercial) req.commercialVehicleId = entityId; else req.carId = entityId;
+        const { entityFolder, entityId } = resolveMediaFolderContext(req);
         const uuid = crypto.randomUUID();
         return {
-          folder: `autodeal4u/${baseFolder}/${entityId}/videos`,
+          folder: `autodeal4u/${entityFolder}/${entityId}/videos`,
           resource_type: 'video',
           public_id: `video-${uuid}`,
         };
@@ -199,13 +218,10 @@ const audioStorage = isTestEnv
   : new CloudinaryStorage({
       cloudinary,
       params: async (req, file) => {
-        const isCommercial = req.baseUrl?.includes('commercial') || req.originalUrl?.includes('commercial') || req.commercialVehicleId;
-        const baseFolder = isCommercial ? 'commercial' : 'cars';
-        const entityId = req.commercialVehicleId || req.carId || req.params?.id || req.body?.commercial_vehicle_id || req.body?.car_id || crypto.randomUUID();
-        if (isCommercial) req.commercialVehicleId = entityId; else req.carId = entityId;
+        const { entityFolder, entityId } = resolveMediaFolderContext(req);
         const uuid = crypto.randomUUID();
         return {
-          folder: `autodeal4u/${baseFolder}/${entityId}/audio`,
+          folder: `autodeal4u/${entityFolder}/${entityId}/audio`,
           resource_type: 'video', // Cloudinary handles audio as video resource type
           public_id: `audio-${uuid}`,
         };
@@ -554,6 +570,22 @@ const sparePartMediaCloudinaryStorage = new CloudinaryStorage({
     const sparePartId = req.sparePartId || req.params?.id || req.body?.spare_part_id || crypto.randomUUID();
     req.sparePartId = sparePartId;
     const uuid = crypto.randomUUID();
+
+    if (file.fieldname === 'video') {
+      return {
+        folder: `autodeal4u/spare-parts/${sparePartId}/videos`,
+        resource_type: 'video',
+        public_id: `video-${uuid}`,
+      };
+    }
+    if (file.fieldname === 'audio') {
+      return {
+        folder: `autodeal4u/spare-parts/${sparePartId}/audio`,
+        resource_type: 'video',
+        public_id: `audio-${uuid}`,
+      };
+    }
+
     const prefix = file.fieldname === 'primary_image' ? 'primary' : 'spare-part';
     return {
       folder: `autodeal4u/spare-parts/${sparePartId}`,
@@ -568,6 +600,9 @@ const sparePartMediaCloudinaryStorage = new CloudinaryStorage({
 const sparePartMediaStorage = isTestEnv
   ? {
       _handleFile(req, file, cb) {
+        if (file.fieldname === 'video' || file.fieldname === 'audio') {
+          return createTestMediaStorage('video')._handleFile(req, file, cb);
+        }
         return createTestMediaStorage('image')._handleFile(req, file, cb);
       },
       _removeFile(req, file, cb) {
@@ -579,13 +614,15 @@ const sparePartMediaStorage = isTestEnv
 const sparePartMediaUploadRaw = multer({
   storage: sparePartMediaStorage,
   limits: {
-    fileSize: 10 * 1024 * 1024,
+    fileSize: 100 * 1024 * 1024,
   },
-  fileFilter: imageFileFilter,
+  fileFilter: carMediaFileFilter,
 }).fields([
   { name: 'primary_image', maxCount: 1 },
   { name: 'secondary_images', maxCount: MAX_SPARE_PART_IMAGES },
   { name: 'images', maxCount: MAX_SPARE_PART_IMAGES },
+  { name: 'video', maxCount: 1 },
+  { name: 'audio', maxCount: 1 },
 ]);
 
 // ─── Named Exports ─────────────────────────────────────

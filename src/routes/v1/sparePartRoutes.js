@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const router = express.Router();
 const sparePartController = require('../../controllers/sparePartController');
 const { protect, optionalAuth } = require('../../middlewares/auth');
-const { sparePartMediaUpload } = require('../../middlewares/upload');
+const { sparePartMediaUpload, uploadVideo, uploadAudio } = require('../../middlewares/upload');
 const validate = require('../../middlewares/validate');
 const {
   createSparePartSchema,
@@ -129,5 +129,32 @@ router.post(
 
 router.delete('/:id/images/:imageId', protect, sparePartController.deleteImage);
 router.patch('/:id/images/:imageId/primary', protect, sparePartController.setPrimaryImage);
+
+// ─── Video & Audio Sub-resources ────────────────────────────────
+router.post(
+  '/:id/video',
+  protect,
+  (req, res, next) => {
+    req.sparePartId = req.params.id;
+    next();
+  },
+  uploadVideo,
+  sparePartController.uploadVideo
+);
+
+router.delete('/:id/video', protect, sparePartController.deleteVideo);
+
+router.post(
+  '/:id/audio',
+  protect,
+  (req, res, next) => {
+    req.sparePartId = req.params.id;
+    next();
+  },
+  uploadAudio,
+  sparePartController.uploadAudio
+);
+
+router.delete('/:id/audio', protect, sparePartController.deleteAudio);
 
 module.exports = router;

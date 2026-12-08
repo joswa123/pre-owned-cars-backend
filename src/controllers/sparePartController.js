@@ -147,6 +147,26 @@ exports.setPrimaryImage = catchAsync(async (req, res) => {
   res.status(200).json({ status: 'success', ...result });
 });
 
+exports.uploadVideo = catchAsync(async (req, res) => {
+  const result = await sparePartService.uploadVideo(req.params.id, req.user.id, req.user.role, req.file);
+  res.status(200).json({ status: 'success', data: result });
+});
+
+exports.uploadAudio = catchAsync(async (req, res) => {
+  const result = await sparePartService.uploadAudio(req.params.id, req.user.id, req.user.role, req.file);
+  res.status(200).json({ status: 'success', data: result });
+});
+
+exports.deleteVideo = catchAsync(async (req, res) => {
+  const result = await sparePartService.deleteVideo(req.params.id, req.user.id, req.user.role);
+  res.status(200).json({ status: 'success', data: result });
+});
+
+exports.deleteAudio = catchAsync(async (req, res) => {
+  const result = await sparePartService.deleteAudio(req.params.id, req.user.id, req.user.role);
+  res.status(200).json({ status: 'success', data: result });
+});
+
 exports.getSimilarRecommended = catchAsync(async (req, res) => {
   const id = req.query.sparePartId || req.query.id || req.params.id || null;
   const limit = req.query.limit || 4;

@@ -227,6 +227,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
           description: 'New helmet and handlebar audio kit',
           price: 3200,
           primary_image: CLOUDINARY_IMG,
+          video_url: 'https://res.cloudinary.com/demo/video/upload/v1/spare_part_demo.mp4',
+          audio_url: 'https://res.cloudinary.com/demo/video/upload/v1/spare_part_sound.mp3',
         });
 
       expect(resBikeAudio.status).toBe(201);
@@ -234,7 +236,43 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
       expect(resBikeAudio.body.data.spare_part.vehicle_type_id).toBe(bikesCategoryType.id);
       expect(resBikeAudio.body.data.spare_part.vehicle_category).toBe('bike');
       expect(resBikeAudio.body.data.spare_part.condition).toBe('new');
+      expect(resBikeAudio.body.data.spare_part.video_url).toBe('https://res.cloudinary.com/demo/video/upload/v1/spare_part_demo.mp4');
+      expect(resBikeAudio.body.data.spare_part.audio_url).toBe('https://res.cloudinary.com/demo/video/upload/v1/spare_part_sound.mp3');
       bikeAudioPartId = resBikeAudio.body.data.spare_part.id;
+    });
+
+    it('POST/DELETE video & audio sub-resources and PATCH remove_video/remove_audio work on spare parts', async () => {
+      const vidUploadRes = await request(app)
+        .post(`/api/v1/spare-parts/${carWheelPartId}/video`)
+        .set('Authorization', `Bearer ${dealerToken}`)
+        .attach('video', Buffer.from('fake-mp4-stream'), 'tyre-walkaround.mp4');
+      expect(vidUploadRes.status).toBe(200);
+      expect(vidUploadRes.body.data.video_url).toMatch(/^https:\/\/res\.cloudinary\.com\/.*\/autodeal4u\/spare-parts\//);
+
+      const audUploadRes = await request(app)
+        .post(`/api/v1/spare-parts/${carWheelPartId}/audio`)
+        .set('Authorization', `Bearer ${dealerToken}`)
+        .attach('audio', Buffer.from('fake-mp3-stream'), 'exhaust-note.mp3');
+      expect(audUploadRes.status).toBe(200);
+      expect(audUploadRes.body.data.audio_url).toMatch(/^https:\/\/res\.cloudinary\.com\/.*\/autodeal4u\/spare-parts\//);
+
+      const detailRes = await request(app).get(`/api/v1/spare-parts/${carWheelPartId}`);
+      expect(detailRes.status).toBe(200);
+      expect(detailRes.body.data.spare_part.video_url).toBe(vidUploadRes.body.data.video_url);
+      expect(detailRes.body.data.spare_part.audio_url).toBe(audUploadRes.body.data.audio_url);
+
+      const delVidRes = await request(app)
+        .delete(`/api/v1/spare-parts/${carWheelPartId}/video`)
+        .set('Authorization', `Bearer ${dealerToken}`);
+      expect(delVidRes.status).toBe(200);
+      expect(delVidRes.body.data.video_url).toBeNull();
+
+      const removeAudioPatchRes = await request(app)
+        .patch(`/api/v1/spare-parts/${carWheelPartId}`)
+        .set('Authorization', `Bearer ${dealerToken}`)
+        .send({ remove_audio: true });
+      expect(removeAudioPatchRes.status).toBe(200);
+      expect(removeAudioPatchRes.body.data.spare_part.audio_url).toBeNull();
     });
 
     it('GET /api/v1/spare-parts filters by part_type, vehicle_type_id, vehicle_category, condition, brand_name, price & search; cars/bikes/commercial exclude spare parts', async () => {

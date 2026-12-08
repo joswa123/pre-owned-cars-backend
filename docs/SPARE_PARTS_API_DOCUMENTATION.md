@@ -45,6 +45,8 @@
 | `condition` | Enum | Optional | `'new'` \| `'used'` |
 | `title` | String(200) | **Yes** | Listing title (min 2 chars; mention brand, model, age, specs) |
 | `description` | Text(2000) | Optional | Detailed description & key features |
+| `video_url` *(file field: `video`)* | String(500) / Video File | Optional | Cloudinary video URL (`https://res.cloudinary.com/...`) or video file upload (MP4/WebM/MOV/MKV/3GP/M4V/AVI, up to 100MB) |
+| `audio_url` *(file field: `audio`)* | String(500) / Audio File | Optional | Cloudinary audio URL (`https://res.cloudinary.com/...`) or audio clip upload (MP3/WAV/AAC/M4A/OGG/FLAC, up to 20MB) |
 | `price` | Decimal(10,2) | **Yes** | Price in INR (`> 0`) |
 | `price_negotiable` | Boolean | Optional | `true` \| `false` (default: `false`) |
 | `state_id`, `district_id`, `city_id` | UUIDv4 | Optional | Location FKs *(auto-populated from seller profile if omitted)* |
@@ -157,7 +159,13 @@ Returned by `GET /api/v1/spare-parts/types` *(aliases: `/api/v1/spare-parts/part
 ### 4.1 Create Spare Part Listing
 * **Endpoint:** `POST /api/v1/spare-parts`
 * **Auth:** Required (`protect`)
-* **Content-Type:** `multipart/form-data` *(file fields: `primary_image`, `secondary_images[]`, `images[]`)* OR `application/json` *(with Cloudinary URLs)*
+* **Content-Type:** `multipart/form-data` *(file fields: `primary_image`, `secondary_images[]`, `images[]`, `video`, `audio`)* OR `application/json` *(with Cloudinary URLs)*
+* **Mandatory Fields Summary (API & Form):**
+  * **Type (`part_type` or `type`):** Required (`wheels-and-tyres` | `audio-and-other-accessories` | `other-spare-parts`) — note `vehicle_type_id` is also accepted cleanly when mapping category (`Cars`, `Bikes`, `Scooty`, `Commercial`).
+  * **Title (`title`):** Required (`2–200` chars).
+  * **Price (`price`):** Required (`> 0`).
+  * **Image (`primary_image` or at least 1 image in `images` / `secondary_images`):** Required (uploaded file or `https://res.cloudinary.com/...` URL).
+  * **Recommended Form Fields (optional in API, auto-defaults/fallback supported):** Vehicle Category (`vehicle_type_id` / `vehicle_category`, defaults to `'all'`), Location (`state_id`, `district_id`, `city_id`, falls back to seller profile if omitted), `condition` (`new` | `used`), `brand_name`, `description`, `price_negotiable`, `video`/`video_url`, `audio`/`audio_url`.
 * **JSON Example:**
 ```json
 {
@@ -189,7 +197,7 @@ Returned by `GET /api/v1/spare-parts/types` *(aliases: `/api/v1/spare-parts/part
 ### 4.3 Update Spare Part
 * **Endpoints:** `PUT /api/v1/spare-parts/:id` | `PATCH /api/v1/spare-parts/:id`
 * **Auth:** Required (Owner or `admin`)
-* **Optional Image Controls:** `remove_image_ids`, `primary_image_id`, `primary_image`, `secondary_images`, `images`
+* **Optional Media & Image Controls on `PUT`/`PATCH /:id`:** `remove_image_ids`, `primary_image_id`, `primary_image`, `secondary_images`, `images`, `video`, `audio`, `video_url`, `audio_url`, `remove_video` (`true|false`), `remove_audio` (`true|false`)
 
 ### 4.4 Mark as Sold / Delete
 * **Mark Sold:** `PATCH /api/v1/spare-parts/:id/sell` *(sets `status = 'sold'`)*
@@ -259,10 +267,14 @@ Returned by `GET /api/v1/spare-parts/types` *(aliases: `/api/v1/spare-parts/part
 
 ---
 
-## 6. Media Management
+## 6. Media Management (Images, Video & Audio)
 * `POST /api/v1/spare-parts/:id/images` — Append images (`primary_image`, `secondary_images`, `images`) up to 12 total
 * `DELETE /api/v1/spare-parts/:id/images/:imageId` — Remove image (cannot delete the sole remaining image)
 * `PATCH /api/v1/spare-parts/:id/images/:imageId/primary` — Set primary image
+* `POST /api/v1/spare-parts/:id/video` — Upload single video (`multipart/form-data` field `video`, max 100MB; stores under `autodeal4u/spare-parts/{id}/videos`)
+* `DELETE /api/v1/spare-parts/:id/video` — Remove video from spare part listing
+* `POST /api/v1/spare-parts/:id/audio` — Upload single audio clip (`multipart/form-data` field `audio`, max 20MB; stores under `autodeal4u/spare-parts/{id}/audio`)
+* `DELETE /api/v1/spare-parts/:id/audio` — Remove audio clip from spare part listing
 
 ---
 

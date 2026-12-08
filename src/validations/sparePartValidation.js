@@ -141,6 +141,16 @@ const createSparePartSchema = Joi.object({
   primary_image: Joi.string().uri().optional().allow('', null),
   secondary_images: Joi.array().items(Joi.string().uri()).optional(),
   images: Joi.array().items(Joi.string().uri()).optional(),
+  video: Joi.any().optional(),
+  audio: Joi.any().optional(),
+  video_url: Joi.alternatives().try(
+    Joi.string().trim().pattern(/^https:\/\/res\.cloudinary\.com\//).message('Video URL must start with https://res.cloudinary.com/'),
+    Joi.string().valid('', null)
+  ).optional().allow('', null),
+  audio_url: Joi.alternatives().try(
+    Joi.string().trim().pattern(/^https:\/\/res\.cloudinary\.com\//).message('Audio URL must start with https://res.cloudinary.com/'),
+    Joi.string().valid('', null)
+  ).optional().allow('', null),
 })
   .or('part_type', 'partType', 'type', 'type_id', 'vehicle_type_id', 'vehicle_type', 'vehicleType', 'vehicleTypeId')
   .messages({
@@ -196,6 +206,18 @@ const updateSparePartSchema = Joi.object({
   ).optional(),
   existing_images: Joi.alternatives().try(Joi.array().items(Joi.string()), Joi.string()).optional(),
   primary_image_id: Joi.string().uuid().optional(),
+  video: Joi.any().optional(),
+  audio: Joi.any().optional(),
+  video_url: Joi.alternatives().try(
+    Joi.string().trim().pattern(/^https:\/\/res\.cloudinary\.com\//).message('Video URL must start with https://res.cloudinary.com/'),
+    Joi.string().valid('', null)
+  ).optional().allow('', null),
+  audio_url: Joi.alternatives().try(
+    Joi.string().trim().pattern(/^https:\/\/res\.cloudinary\.com\//).message('Audio URL must start with https://res.cloudinary.com/'),
+    Joi.string().valid('', null)
+  ).optional().allow('', null),
+  remove_video: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
+  remove_audio: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
 }).unknown(true);
 
 const querySparePartSchema = Joi.object({
@@ -296,6 +318,8 @@ const mapToSparePartDbValues = (raw = {}) => {
   if (raw.district_id !== undefined) mapped.district_id = raw.district_id || null;
   if (raw.city_id !== undefined) mapped.city_id = raw.city_id || null;
   if (raw.status !== undefined) mapped.status = String(raw.status).toLowerCase();
+  if (raw.remove_video !== undefined) mapped.remove_video = raw.remove_video;
+  if (raw.remove_audio !== undefined) mapped.remove_audio = raw.remove_audio;
 
   return mapped;
 };

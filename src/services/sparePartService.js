@@ -315,6 +315,8 @@ const transformSparePart = (part, viewerUser = null) => {
     primary_thumbnail_url: primaryObj ? primaryObj.thumbnail_url : null,
     secondary_images: secondaryUrls,
     images: validImages,
+    video_url: raw.video_url ? getFileUrl(raw.video_url) : null,
+    audio_url: raw.audio_url ? getFileUrl(raw.audio_url) : null,
     seller: rawSeller,
     created_at: raw.created_at,
     updated_at: raw.updated_at,
@@ -424,6 +426,22 @@ exports.createSparePart = async (userId, userRole, rawData, files) => {
     const sparePartId = rawData.spare_part_id || undefined;
     const slug = await generateUniqueSlug(SparePart, mapped.title, null, transaction);
 
+    let videoUrl = null;
+    let audioUrl = null;
+    if (files?.video?.[0]) {
+      videoUrl = getFileUrl(files.video[0]);
+      if (videoUrl) createdUploads.push(getFilePublicId(files.video[0], videoUrl));
+    } else if (rawData.video_url) {
+      videoUrl = getFileUrl(rawData.video_url);
+    }
+
+    if (files?.audio?.[0]) {
+      audioUrl = getFileUrl(files.audio[0]);
+      if (audioUrl) createdUploads.push(getFilePublicId(files.audio[0], audioUrl));
+    } else if (rawData.audio_url) {
+      audioUrl = getFileUrl(rawData.audio_url);
+    }
+
     const part = await SparePart.create({
       ...(sparePartId ? { id: sparePartId } : {}),
       user_id: userId,
@@ -434,6 +452,8 @@ exports.createSparePart = async (userId, userRole, rawData, files) => {
       condition: mapped.condition || null,
       title: mapped.title,
       description: mapped.description || null,
+      video_url: videoUrl,
+      audio_url: audioUrl,
       price: mapped.price,
       price_negotiable: Boolean(mapped.price_negotiable),
       state_id: stateId,
@@ -806,6 +826,30 @@ exports.updateSparePart = async (id, userId, userRole, rawData, files) => {
       updates.city_id = cId;
     }
 
+    if (files?.video?.[0]) {
+      const vidUrl = getFileUrl(files.video[0]);
+      if (vidUrl) {
+        updates.video_url = vidUrl;
+        createdUploads.push(getFilePublicId(files.video[0], vidUrl));
+      }
+    } else if (mapped.remove_video === true || mapped.remove_video === 'true') {
+      updates.video_url = null;
+    } else if (rawData.video_url !== undefined) {
+      updates.video_url = rawData.video_url ? getFileUrl(rawData.video_url) : null;
+    }
+
+    if (files?.audio?.[0]) {
+      const audUrl = getFileUrl(files.audio[0]);
+      if (audUrl) {
+        updates.audio_url = audUrl;
+        createdUploads.push(getFilePublicId(files.audio[0], audUrl));
+      }
+    } else if (mapped.remove_audio === true || mapped.remove_audio === 'true') {
+      updates.audio_url = null;
+    } else if (rawData.audio_url !== undefined) {
+      updates.audio_url = rawData.audio_url ? getFileUrl(rawData.audio_url) : null;
+    }
+
     if (Object.keys(updates).length > 0) {
       await part.update(updates, { transaction });
     }
@@ -1012,6 +1056,44 @@ exports.setPrimaryImage = async (id, imageId, userId, userRole) => {
   await invalidateSparePartCaches(part.id, part.user_id);
   return { success: true, message: 'Primary image updated.' };
 };
+
+const updateSparePartMediaField = async (id, userId, userRole, field, file, isDelete = false) => {
+  const part = await SparePart.findByPk(id);
+  if (!part) throw new AppError('Spare part listing not found', 404);
+  if (part.user_id !== userId && userRole !== 'admin') {
+    throw new AppError(`Unauthorized to modify spare part ${field}`, 403);
+  }
+
+  const column = `${field}_url`;
+  if (isDelete) {
+    if (part[column]) {
+      const oldPid = extractPublicIdFromUrl(part[column]);
+      if (oldPid) {
+        try { await deleteCloudinaryMedia(oldPid, 'video'); } catch (e) {}
+      }
+    }
+    await part.update({ [column]: null });
+    await invalidateSparePartCaches(part.id, part.user_id);
+    return { [column]: null, message: `${field === 'video' ? 'Video' : 'Audio'} removed successfully.` };
+  }
+
+  const url = getFileUrl(file);
+  if (!url) throw new AppError(`Invalid ${field} upload`, 400);
+  if (part[column] && part[column] !== url) {
+    const oldPid = extractPublicIdFromUrl(part[column]);
+    if (oldPid) {
+      try { await deleteCloudinaryMedia(oldPid, 'video'); } catch (e) {}
+    }
+  }
+  await part.update({ [column]: url });
+  await invalidateSparePartCaches(part.id, part.user_id);
+  return { [column]: url };
+};
+
+exports.uploadVideo = (id, userId, userRole, file) => updateSparePartMediaField(id, userId, userRole, 'video', file, false);
+exports.uploadAudio = (id, userId, userRole, file) => updateSparePartMediaField(id, userId, userRole, 'audio', file, false);
+exports.deleteVideo = (id, userId, userRole) => updateSparePartMediaField(id, userId, userRole, 'video', null, true);
+exports.deleteAudio = (id, userId, userRole) => updateSparePartMediaField(id, userId, userRole, 'audio', null, true);
 
 exports.getSimilarSpareParts = async (idOrSlug, limit = 4, viewerUserId = null) => {
   const whereRef = isUuid(idOrSlug) ? { id: idOrSlug } : { slug: idOrSlug };

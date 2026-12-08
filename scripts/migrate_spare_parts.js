@@ -45,6 +45,8 @@ async function runMigration() {
       \`condition\` ENUM('new','used') DEFAULT NULL,
       title VARCHAR(200) NOT NULL,
       description TEXT DEFAULT NULL,
+      video_url VARCHAR(500) DEFAULT NULL,
+      audio_url VARCHAR(500) DEFAULT NULL,
       price DECIMAL(10,2) NOT NULL,
       price_negotiable TINYINT(1) NOT NULL DEFAULT 0,
       state_id CHAR(36) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT NULL,
@@ -108,6 +110,25 @@ async function runMigration() {
       ADD CONSTRAINT spare_parts_type_fk FOREIGN KEY (vehicle_type_id) REFERENCES car_types (id) ON DELETE SET NULL ON UPDATE CASCADE;
     `).catch(() => {});
     console.log('✅ Updated spare_parts.vehicle_type_id to allow NULL.');
+  }
+
+  // Ensure video_url and audio_url columns exist on spare_parts
+  const [spVidCols] = await sequelize.query("SHOW COLUMNS FROM spare_parts LIKE 'video_url'");
+  if (!spVidCols || spVidCols.length === 0) {
+    await sequelize.query(`
+      ALTER TABLE spare_parts
+      ADD COLUMN video_url VARCHAR(500) NULL DEFAULT NULL AFTER description;
+    `);
+    console.log('✅ Added spare_parts.video_url column.');
+  }
+
+  const [spAudCols] = await sequelize.query("SHOW COLUMNS FROM spare_parts LIKE 'audio_url'");
+  if (!spAudCols || spAudCols.length === 0) {
+    await sequelize.query(`
+      ALTER TABLE spare_parts
+      ADD COLUMN audio_url VARCHAR(500) NULL DEFAULT NULL AFTER video_url;
+    `);
+    console.log('✅ Added spare_parts.audio_url column.');
   }
 
   // 2. Create spare_part_images table if not exists
