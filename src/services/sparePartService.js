@@ -26,7 +26,10 @@ const {
 const {
   mapToSparePartDbValues,
   normalizeVehicleCategory,
+  normalizePartType,
   normalizeCondition,
+  PART_TYPE_OPTIONS,
+  PART_TYPE_LABELS,
   SORT_BY_WHITELIST,
 } = require('../validations/sparePartValidation');
 const { MAX_SPARE_PART_IMAGES } = require('../middlewares/upload');
@@ -129,14 +132,17 @@ const resolveSparePartTypeId = async (rawType, transaction = null) => {
   const { category, types } = await getSparePartCategoryAndTypes(transaction);
   if (!category) throw new AppError('Spare parts category not configured in database', 500);
 
+  const normalizedSlug = normalizeVehicleCategory(trimmed);
   const match = types.find((t) =>
     isUuid(trimmed)
       ? t.id === trimmed
-      : (t.slug.toLowerCase() === trimmed.toLowerCase() || t.name.toLowerCase() === trimmed.toLowerCase())
+      : (t.slug.toLowerCase() === trimmed.toLowerCase() ||
+         t.name.toLowerCase() === trimmed.toLowerCase() ||
+         (normalizedSlug && normalizeVehicleCategory(t.slug) === normalizedSlug))
   );
 
   if (!match) {
-    throw new AppError(`Invalid spare part type: ${trimmed}`, 400);
+    throw new AppError(`Invalid spare part vehicle category type: ${trimmed}`, 400);
   }
   return match;
 };
@@ -271,9 +277,11 @@ const transformSparePart = (part, viewerUser = null) => {
     user_id: raw.user_id,
     vehicle_type_id: raw.vehicle_type_id,
     type_id: raw.vehicle_type_id,
+    part_type: raw.part_type || null,
+    partTypeName: raw.part_type ? (PART_TYPE_LABELS[raw.part_type] || raw.part_type) : null,
+    typeName: raw.part_type ? (PART_TYPE_LABELS[raw.part_type] || raw.part_type) : (raw.vehicleType?.name || null),
+    typeSlug: raw.part_type || raw.vehicleType?.slug || null,
     vehicleTypeName: raw.vehicleType?.name || null,
-    typeName: raw.vehicleType?.name || null,
-    typeSlug: raw.vehicleType?.slug || null,
     vehicleType: raw.vehicleType || null,
     vehicle_category: raw.vehicle_category || 'all',
     brand_name: raw.brand_name || null,
@@ -370,14 +378,29 @@ exports.createSparePart = async (userId, userRole, rawData, files) => {
     if (!user) throw new AppError('User not found', 404);
 
     const mapped = mapToSparePartDbValues(rawData);
-    const spareType = await resolveSparePartTypeId(mapped.vehicle_type_id, transaction);
-    if (!spareType) throw new AppError('Spare part type is required', 400);
+    let resolvedVehicleType = null;
+    if (mapped.vehicle_type_id) {
+      resolvedVehicleType = await resolveSparePartTypeId(mapped.vehicle_type_id, transaction);
+    }
 
     if (rawData.vehicle_category || rawData.vehicleCategory || rawData.compatible_category || rawData.category) {
       if (!mapped.vehicle_category) {
         throw new AppError('Invalid vehicle_category. Must be one of: all, car, bike, scooty, commercial', 400);
       }
     }
+
+    let finalVehicleCategory = mapped.vehicle_category || 'all';
+    if (resolvedVehicleType && (!mapped.vehicle_category || finalVehicleCategory === 'all')) {
+      finalVehicleCategory = normalizeVehicleCategory(resolvedVehicleType.slug) || 'all';
+    } else if (!resolvedVehicleType && finalVehicleCategory !== 'all') {
+      const { types } = await getSparePartCategoryAndTypes(transaction);
+      resolvedVehicleType = types.find((t) => normalizeVehicleCategory(t.slug) === finalVehicleCategory) || null;
+    }
+
+    if (!mapped.part_type && !resolvedVehicleType) {
+      throw new AppError('Spare part type (part_type) is required. Valid options: wheels-and-tyres, audio-and-other-accessories, other-spare-parts', 400);
+    }
+    const finalPartType = mapped.part_type || 'other-spare-parts';
 
     let stateId = mapped.state_id || user.state_id || null;
     let districtId = mapped.district_id || user.district_id || null;
@@ -404,8 +427,9 @@ exports.createSparePart = async (userId, userRole, rawData, files) => {
     const part = await SparePart.create({
       ...(sparePartId ? { id: sparePartId } : {}),
       user_id: userId,
-      vehicle_type_id: spareType.id,
-      vehicle_category: mapped.vehicle_category || 'all',
+      vehicle_type_id: resolvedVehicleType ? resolvedVehicleType.id : null,
+      part_type: finalPartType,
+      vehicle_category: finalVehicleCategory,
       brand_name: mapped.brand_name || null,
       condition: mapped.condition || null,
       title: mapped.title,
@@ -506,27 +530,50 @@ exports.getSpareParts = async (filters = {}, page = 1, limit = 20, sortBy = 'cre
     where.status = { [Op.ne]: 'deleted' };
   }
 
-  // Filter by Type (UUID, slug, name, or comma-separated)
+  // Filter by Part Type (wheels-and-tyres | audio-and-other-accessories | other-spare-parts)
+  const rawPartType = filters.part_type || filters.partType;
+  if (rawPartType) {
+    const vals = (Array.isArray(rawPartType) ? rawPartType : String(rawPartType).split(','))
+      .map((s) => normalizePartType(s))
+      .filter(Boolean);
+    where.part_type = vals.length > 0 ? (vals.length === 1 ? vals[0] : { [Op.in]: vals }) : null;
+  }
+
+  // Filter by Type alias: could be part_type slug/label OR CarType UUID/slug/name (Cars, Bikes, Scooty, Commercial)
   const rawType = filters.vehicle_type_id || filters.type_id || filters.type || filters.types || filters.vehicle_type || filters.vehicleType;
   if (rawType) {
     const { types } = await getSparePartCategoryAndTypes();
     const vals = (Array.isArray(rawType) ? rawType : String(rawType).split(',')).map((s) => s.trim()).filter(Boolean);
-    const matchedIds = [];
+    const matchedPartTypes = [];
+    const matchedVtIds = [];
     for (const v of vals) {
+      const pt = normalizePartType(v);
+      if (pt) {
+        matchedPartTypes.push(pt);
+        continue;
+      }
+      const normalizedVcat = normalizeVehicleCategory(v);
       const found = types.find((t) =>
         isUuid(v)
           ? t.id === v
-          : (t.slug.toLowerCase() === v.toLowerCase() || t.name.toLowerCase() === v.toLowerCase())
+          : (t.slug.toLowerCase() === v.toLowerCase() ||
+             t.name.toLowerCase() === v.toLowerCase() ||
+             (normalizedVcat && normalizeVehicleCategory(t.slug) === normalizedVcat))
       );
-      if (found) matchedIds.push(found.id);
+      if (found) matchedVtIds.push(found.id);
     }
-    where.vehicle_type_id = matchedIds.length > 0
-      ? (matchedIds.length === 1 ? matchedIds[0] : { [Op.in]: matchedIds })
-      : null;
+    if (matchedPartTypes.length > 0 && !where.part_type) {
+      where.part_type = matchedPartTypes.length === 1 ? matchedPartTypes[0] : { [Op.in]: matchedPartTypes };
+    }
+    if (matchedVtIds.length > 0) {
+      where.vehicle_type_id = matchedVtIds.length === 1 ? matchedVtIds[0] : { [Op.in]: matchedVtIds };
+    } else if (matchedPartTypes.length === 0) {
+      where.vehicle_type_id = null;
+    }
   }
 
   // Filter by vehicle_category (car | bike | scooty | commercial | all)
-  const rawVcat = filters.vehicle_category || filters.vehicleCategory || filters.compatible_category;
+  const rawVcat = filters.vehicle_category || filters.vehicleCategory || filters.compatible_category || filters.category;
   if (rawVcat && String(rawVcat).toLowerCase() !== 'all') {
     const normalizedVcat = normalizeVehicleCategory(rawVcat);
     if (!normalizedVcat) {
@@ -652,16 +699,27 @@ exports.getSellerSpareParts = async (sellerId, query = {}, viewerUser = null) =>
     where.status = { [Op.ne]: 'deleted' };
   }
 
+  const rawPartType = query.part_type || query.partType;
+  if (rawPartType) {
+    const pt = normalizePartType(rawPartType);
+    where.part_type = pt || '__invalid__';
+  }
+
   const rawType = query.vehicle_type_id || query.type_id || query.type || query.vehicle_type;
   if (rawType) {
-    const { types } = await getSparePartCategoryAndTypes();
-    const trimmed = String(rawType).trim();
-    const matched = types.find((t) =>
-      isUuid(trimmed)
-        ? t.id === trimmed
-        : (t.slug.toLowerCase() === trimmed.toLowerCase() || t.name.toLowerCase() === trimmed.toLowerCase())
-    );
-    where.vehicle_type_id = matched ? matched.id : null;
+    const pt = normalizePartType(rawType);
+    if (pt) {
+      where.part_type = pt;
+    } else {
+      const { types } = await getSparePartCategoryAndTypes();
+      const trimmed = String(rawType).trim();
+      const matched = types.find((t) =>
+        isUuid(trimmed)
+          ? t.id === trimmed
+          : (t.slug.toLowerCase() === trimmed.toLowerCase() || t.name.toLowerCase() === trimmed.toLowerCase())
+      );
+      where.vehicle_type_id = matched ? matched.id : null;
+    }
   }
 
   const rawVcat = query.vehicle_category || query.vehicleCategory;
@@ -709,9 +767,15 @@ exports.updateSparePart = async (id, userId, userRole, rawData, files) => {
     const mapped = mapToSparePartDbValues(rawData);
     const updates = {};
 
+    if (mapped.part_type !== undefined) {
+      updates.part_type = mapped.part_type;
+    }
     if (mapped.vehicle_type_id) {
       const vt = await resolveSparePartTypeId(mapped.vehicle_type_id, transaction);
       updates.vehicle_type_id = vt.id;
+      if (mapped.vehicle_category === undefined) {
+        updates.vehicle_category = normalizeVehicleCategory(vt.slug) || part.vehicle_category;
+      }
     }
     if (mapped.vehicle_category !== undefined) {
       if (!mapped.vehicle_category) throw new AppError('Invalid vehicle_category', 400);
@@ -1006,7 +1070,7 @@ exports.getSparePartTypesWithCounts = async (options = {}) => {
     options.includeEmpty !== 'false';
   const vehicleCategory = options.vehicle_category ? normalizeVehicleCategory(options.vehicle_category) : null;
 
-  const cacheKey = `spare_parts:types:with_counts:empty=${includeEmpty}:vcat=${vehicleCategory || 'all'}`;
+  const cacheKey = `spare_parts:part_types:with_counts:empty=${includeEmpty}:vcat=${vehicleCategory || 'all'}`;
   try {
     if (redisClient?.isOpen) {
       const cached = await redisClient.get(cacheKey);
@@ -1014,20 +1078,60 @@ exports.getSparePartTypesWithCounts = async (options = {}) => {
     }
   } catch (err) {}
 
-  const { types, typeIds } = await getSparePartCategoryAndTypes();
-  const countWhere = {
-    status: 'active',
-    deleted_at: null,
-    vehicle_type_id: { [Op.in]: typeIds },
-  };
+  const countWhere = { status: 'active', deleted_at: null };
   if (vehicleCategory && vehicleCategory !== 'all') {
     countWhere.vehicle_category = vehicleCategory;
   }
 
+  const counts = await SparePart.findAll({
+    attributes: ['part_type', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
+    where: countWhere,
+    group: ['part_type'],
+    raw: true,
+  });
+
+  const countMap = {};
+  counts.forEach((c) => {
+    if (c.part_type) countMap[c.part_type] = parseInt(c.count, 10) || 0;
+  });
+
+  let result = PART_TYPE_OPTIONS.map((opt) => {
+    const cnt = countMap[opt.slug] || 0;
+    return {
+      id: opt.slug,
+      name: opt.name,
+      slug: opt.slug,
+      order: opt.order,
+      spare_part_count: cnt,
+      vehicles_count: cnt,
+    };
+  });
+
+  if (!includeEmpty) {
+    result = result.filter((t) => t.spare_part_count > 0);
+  }
+
+  try {
+    if (result.length > 0 && redisClient?.isOpen) {
+      await redisClient.setEx(cacheKey, 300, JSON.stringify(result));
+    }
+  } catch (err) {}
+
+  return result;
+};
+
+exports.getSparePartCategoriesWithCounts = async (options = {}) => {
+  const includeEmpty =
+    options.include_empty !== false &&
+    options.include_empty !== 'false' &&
+    options.includeEmpty !== false &&
+    options.includeEmpty !== 'false';
+
+  const { types, typeIds } = await getSparePartCategoryAndTypes();
   const counts = typeIds.length > 0
     ? await SparePart.findAll({
         attributes: ['vehicle_type_id', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
-        where: countWhere,
+        where: { status: 'active', deleted_at: null, vehicle_type_id: { [Op.in]: typeIds } },
         group: ['vehicle_type_id'],
         raw: true,
       })
@@ -1052,18 +1156,14 @@ exports.getSparePartTypesWithCounts = async (options = {}) => {
   if (!includeEmpty) {
     result = result.filter((t) => t.spare_part_count > 0);
   }
-
-  try {
-    if (result.length > 0 && redisClient?.isOpen) {
-      await redisClient.setEx(cacheKey, 300, JSON.stringify(result));
-    }
-  } catch (err) {}
-
   return result;
 };
 
 exports.getSparePartFiltersMetadata = async (options = {}) => {
-  const types = await exports.getSparePartTypesWithCounts({ include_empty: true, ...options });
+  const [types, categories] = await Promise.all([
+    exports.getSparePartTypesWithCounts({ include_empty: true, ...options }),
+    exports.getSparePartCategoriesWithCounts({ include_empty: true }),
+  ]);
   const priceBounds = await SparePart.findOne({
     attributes: [
       [Sequelize.fn('MIN', Sequelize.col('price')), 'min_price'],
@@ -1074,6 +1174,7 @@ exports.getSparePartFiltersMetadata = async (options = {}) => {
   });
 
   return {
+    categories,
     types,
     vehicle_categories: [
       { value: 'all', label: 'All Vehicles' },

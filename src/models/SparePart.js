@@ -15,10 +15,16 @@ const SparePart = sequelize.define('SparePart', {
   },
   vehicle_type_id: {
     type: DataTypes.UUID,
-    allowNull: false,
+    allowNull: true,
     references: { model: 'car_types', key: 'id' },
-    onDelete: 'RESTRICT',
-    comment: 'Spare part type under Spare parts category (e.g., Wheels & Tyres, Audio & Other Accessories, Other Spare Parts)',
+    onDelete: 'SET NULL',
+    comment: 'Target vehicle category type under Spare parts category (Cars, Bikes, Scooty, Commercial)',
+  },
+  part_type: {
+    type: DataTypes.ENUM('wheels-and-tyres', 'audio-and-other-accessories', 'other-spare-parts'),
+    allowNull: true,
+    defaultValue: null,
+    comment: 'Spare part sub-type (Wheels & Tyres, Audio & Other Accessories, Other Spare Parts)',
   },
   vehicle_category: {
     type: DataTypes.ENUM('all', 'car', 'bike', 'scooty', 'commercial'),

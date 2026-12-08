@@ -86,6 +86,8 @@ function formatRequirement(reqInstance) {
   if (!reqInstance) return null;
   const json = typeof reqInstance.toJSON === 'function' ? reqInstance.toJSON() : { ...reqInstance };
   const targetType = json.target_type || (json.vehicle_type_id ? 'commercial' : 'car');
+  const { PART_TYPE_LABELS } = require('../validations/sparePartValidation');
+  const partTypeName = json.part_type ? (PART_TYPE_LABELS[json.part_type] || json.part_type) : null;
 
   return {
     ...json,
@@ -93,12 +95,13 @@ function formatRequirement(reqInstance) {
     brand_name: json.brand?.name || null,
     model_name: json.carModel?.name || null,
     vehicle_type_name: json.vehicleType?.name || null,
+    part_type_name: partTypeName,
     vehicle_name: targetType === 'commercial'
       ? [json.brand?.name, json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Commercial Requirement'
       : (targetType === 'bike'
           ? [json.brand?.name, json.carModel?.name || json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Bike Requirement'
           : (targetType === 'spare_part'
-              ? [json.vehicleType?.name, json.vehicle_category && json.vehicle_category !== 'all' ? `(${json.vehicle_category})` : null, json.description].filter(Boolean).join(' ') || 'Spare Part Requirement'
+              ? [partTypeName, json.vehicleType?.name, json.vehicle_category && json.vehicle_category !== 'all' ? `(${json.vehicle_category})` : null, json.description].filter(Boolean).join(' ') || 'Spare Part Requirement'
               : [json.brand?.name, json.carModel?.name, json.year].filter(Boolean).join(' ') || 'Car Requirement')),
   };
 }
@@ -283,16 +286,35 @@ exports.createRequirement = async (userId, data) => {
 
   // ── 1c. Spare Part Requirement ─────────────────────────────────────
   if (targetType === 'spare_part') {
-    const { normalizeVehicleCategory } = require('../validations/sparePartValidation');
-    const typeInput = data.vehicle_type_id || data.type_id || data.type || data.vehicleTypeName || data.vehicle_type;
+    const { normalizeVehicleCategory, normalizePartType } = require('../validations/sparePartValidation');
+
+    let resolvedPartType = null;
+    const rawPartType = data.part_type ?? data.partType ?? (data.type && normalizePartType(data.type) ? data.type : null);
+    if (rawPartType !== undefined && rawPartType !== null && rawPartType !== '') {
+      resolvedPartType = normalizePartType(rawPartType);
+      if (!resolvedPartType) {
+        throw new AppError('Invalid part_type. Allowed: wheels-and-tyres, audio-and-other-accessories, other-spare-parts', 400);
+      }
+    }
+
+    const typeInput =
+      data.vehicle_type_id ||
+      data.type_id ||
+      data.vehicleTypeName ||
+      data.vehicle_type ||
+      (data.type && !normalizePartType(data.type) ? data.type : null);
+
     let vehicleTypeId = null;
+    let derivedVcat = null;
     if (typeInput) {
       vehicleTypeId = await resolveVehicleTypeId(typeInput);
-      if (!vehicleTypeId) throw new AppError('Spare part type not found', 404);
+      if (!vehicleTypeId) throw new AppError('Spare part vehicle category type not found', 404);
+      const vt = await CarType.findByPk(vehicleTypeId);
+      if (vt) derivedVcat = normalizeVehicleCategory(vt.slug || vt.name);
     }
 
     const rawVcat = data.vehicle_category || data.vehicleCategory;
-    const normalizedVcat = rawVcat ? normalizeVehicleCategory(rawVcat) : null;
+    const normalizedVcat = rawVcat ? normalizeVehicleCategory(rawVcat) : derivedVcat;
 
     const requirement = await Requirement.create({
       target_type: 'spare_part',
@@ -300,6 +322,7 @@ exports.createRequirement = async (userId, data) => {
       brand_id: null,
       model_id: null,
       vehicle_type_id: vehicleTypeId,
+      part_type: resolvedPartType,
       vehicle_category: normalizedVcat,
       min_price: minPrice,
       max_price: maxPrice,
@@ -604,15 +627,44 @@ exports.updateRequirement = async (requirementId, userId, data) => {
       }
       updateData.target_type = 'bike';
     } else if (targetType === 'spare_part') {
-      const { normalizeVehicleCategory } = require('../validations/sparePartValidation');
-      const typeInput = data.vehicle_type_id || data.type_id || data.type || data.vehicleTypeName || data.vehicle_type;
+      const { normalizeVehicleCategory, normalizePartType } = require('../validations/sparePartValidation');
+
+      const rawPartType = data.part_type !== undefined ? data.part_type : data.partType;
+      if (rawPartType !== undefined) {
+        if (rawPartType === '' || rawPartType === null) {
+          updateData.part_type = null;
+        } else {
+          const parsedPartType = normalizePartType(rawPartType);
+          if (!parsedPartType) {
+            throw new AppError('Invalid part_type. Allowed: wheels-and-tyres, audio-and-other-accessories, other-spare-parts', 400);
+          }
+          updateData.part_type = parsedPartType;
+        }
+      } else if (data.type && normalizePartType(data.type)) {
+        updateData.part_type = normalizePartType(data.type);
+      }
+
+      const typeInput =
+        data.vehicle_type_id !== undefined
+          ? data.vehicle_type_id
+          : (data.type_id !== undefined
+              ? data.type_id
+              : (data.vehicleTypeName !== undefined
+                  ? data.vehicleTypeName
+                  : (data.vehicle_type !== undefined
+                      ? data.vehicle_type
+                      : (data.type !== undefined && !normalizePartType(data.type) ? data.type : undefined))));
       if (typeInput !== undefined) {
         if (typeInput === '' || typeInput === null) {
           updateData.vehicle_type_id = null;
         } else {
           const vehicleTypeId = await resolveVehicleTypeId(typeInput, transaction);
-          if (!vehicleTypeId) throw new AppError('Spare part type not found', 404);
+          if (!vehicleTypeId) throw new AppError('Spare part vehicle category type not found', 404);
           updateData.vehicle_type_id = vehicleTypeId;
+          if (data.vehicle_category === undefined && data.vehicleCategory === undefined) {
+            const vt = await CarType.findByPk(vehicleTypeId, { transaction });
+            if (vt) updateData.vehicle_category = normalizeVehicleCategory(vt.slug || vt.name);
+          }
         }
       }
       if (data.vehicle_category !== undefined || data.vehicleCategory !== undefined) {
@@ -1035,6 +1087,7 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
   if (targetType === 'spare_part') {
     const sparePartService = require('./sparePartService');
     const spFilters = {};
+    if (requirement.part_type) spFilters.part_type = requirement.part_type;
     if (requirement.vehicle_type_id) spFilters.vehicle_type_id = requirement.vehicle_type_id;
     if (requirement.vehicle_category && requirement.vehicle_category !== 'all') {
       spFilters.vehicle_category = requirement.vehicle_category;

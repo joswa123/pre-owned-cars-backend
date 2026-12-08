@@ -24,12 +24,14 @@ const createRequirementSchema = Joi.object({
   ).optional(),
   color: Joi.string().trim().max(50).optional().allow(null, ''),
 
-  // Commercial-specific fields
-  vehicle_type_id: idSchema.optional(),
-  vehicleTypeName: Joi.string().trim().max(100).optional(),
-  vehicle_type: Joi.string().trim().max(100).optional(),
-  type: idSchema.optional(),
-  type_id: idSchema.optional(),
+  // Commercial & Spare Part fields
+  vehicle_type_id: idSchema.optional().allow(null, ''),
+  vehicleTypeName: Joi.string().trim().max(100).optional().allow(null, ''),
+  vehicle_type: Joi.string().trim().max(100).optional().allow(null, ''),
+  part_type: Joi.string().trim().max(100).optional().allow(null, ''),
+  partType: Joi.string().trim().max(100).optional().allow(null, ''),
+  type: Joi.alternatives().try(idSchema, Joi.string().trim().max(100)).optional().allow(null, ''),
+  type_id: idSchema.optional().allow(null, ''),
   vehicle_category: Joi.string().trim().lowercase().valid('all', 'car', 'cars', 'bike', 'bikes', 'scooty', 'scooter', 'scooters', 'commercial', 'commercials').optional().allow(null, ''),
   vehicleCategory: Joi.string().trim().lowercase().valid('all', 'car', 'cars', 'bike', 'bikes', 'scooty', 'scooter', 'scooters', 'commercial', 'commercials').optional().allow(null, ''),
   condition: Joi.string().trim().lowercase().valid('new', 'used').optional().allow(null, ''),
@@ -94,9 +96,19 @@ const createRequirementSchema = Joi.object({
         return helpers.message('brand_id or brandName is required for bike requirements');
       }
     } else if (targetType === 'spare_part') {
-      const hasPartSignal = value.vehicle_type_id || value.vehicleTypeName || value.vehicle_type || value.type || value.type_id || value.description;
+      const hasPartSignal =
+        value.part_type ||
+        value.partType ||
+        value.vehicle_type_id ||
+        value.vehicleTypeName ||
+        value.vehicle_type ||
+        value.type ||
+        value.type_id ||
+        value.vehicle_category ||
+        value.vehicleCategory ||
+        value.description;
       if (!hasPartSignal) {
-        return helpers.message('vehicle_type_id (part type) or description is required for spare_part requirements');
+        return helpers.message('part_type, vehicle_type_id, or description is required for spare_part requirements');
       }
     } else {
       // Car target
@@ -162,11 +174,13 @@ const updateRequirementSchema = Joi.object({
   modelName: Joi.string().trim().max(100).optional(),
   model: Joi.string().trim().max(100).optional(),
 
-  vehicle_type_id: idSchema.optional(),
-  vehicleTypeName: Joi.string().trim().max(100).optional(),
-  vehicle_type: Joi.string().trim().max(100).optional(),
-  type: idSchema.optional(),
-  type_id: idSchema.optional(),
+  vehicle_type_id: idSchema.optional().allow(null, ''),
+  vehicleTypeName: Joi.string().trim().max(100).optional().allow(null, ''),
+  vehicle_type: Joi.string().trim().max(100).optional().allow(null, ''),
+  part_type: Joi.string().trim().max(100).optional().allow(null, ''),
+  partType: Joi.string().trim().max(100).optional().allow(null, ''),
+  type: Joi.alternatives().try(idSchema, Joi.string().trim().max(100)).optional().allow(null, ''),
+  type_id: idSchema.optional().allow(null, ''),
   vehicle_category: Joi.string().trim().lowercase().valid('all', 'car', 'cars', 'bike', 'bikes', 'scooty', 'scooter', 'scooters', 'commercial', 'commercials').optional().allow(null, ''),
   vehicleCategory: Joi.string().trim().lowercase().valid('all', 'car', 'cars', 'bike', 'bikes', 'scooty', 'scooter', 'scooters', 'commercial', 'commercials').optional().allow(null, ''),
   condition: Joi.string().trim().lowercase().valid('new', 'used').optional().allow(null, ''),

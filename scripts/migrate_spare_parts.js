@@ -5,10 +5,19 @@ const crypto = require('crypto');
 const sequelize = require('../src/config/database');
 const { Category, CarType } = require('../src/models');
 
-const SPARE_PART_TYPES = [
-  { name: 'Wheels & Tyres', slug: 'wheels-and-tyres', order: 1 },
-  { name: 'Audio & Other Accessories', slug: 'audio-and-other-accessories', order: 2 },
-  { name: 'Other Spare Parts', slug: 'other-spare-parts', order: 3 },
+// Categories exposed in GET /api/v1/types?category=spare-parts (1st step selector)
+const SPARE_PART_CATEGORY_TYPES = [
+  { name: 'Cars', slug: 'cars', order: 1 },
+  { name: 'Bikes', slug: 'bikes', order: 2 },
+  { name: 'Scooty', slug: 'scooty', order: 3 },
+  { name: 'Commercial', slug: 'commercial', order: 4 },
+];
+
+// Spare part item types exposed in GET /api/v1/spare-parts/types (2nd step selector: Type *)
+const LEGACY_PART_TYPE_SLUGS = [
+  'wheels-and-tyres',
+  'audio-and-other-accessories',
+  'other-spare-parts',
 ];
 
 const POLYMORPHIC_TABLES = [
@@ -29,7 +38,8 @@ async function runMigration() {
     CREATE TABLE IF NOT EXISTS spare_parts (
       id CHAR(36) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin NOT NULL,
       user_id CHAR(36) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin NOT NULL,
-      vehicle_type_id CHAR(36) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin NOT NULL,
+      vehicle_type_id CHAR(36) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT NULL,
+      part_type ENUM('wheels-and-tyres','audio-and-other-accessories','other-spare-parts') DEFAULT NULL,
       vehicle_category ENUM('all','car','bike','scooty','commercial') NOT NULL DEFAULT 'all',
       brand_name VARCHAR(100) DEFAULT NULL,
       \`condition\` ENUM('new','used') DEFAULT NULL,
@@ -57,6 +67,7 @@ async function runMigration() {
       UNIQUE KEY uniq_spare_parts_slug (slug),
       KEY idx_spare_parts_user_status (user_id, status),
       KEY idx_spare_parts_type_status (vehicle_type_id, status),
+      KEY idx_spare_parts_part_type_status (part_type, status),
       KEY idx_spare_parts_vcat_status (vehicle_category, status),
       KEY idx_spare_parts_condition_status (\`condition\`, status),
       KEY idx_spare_parts_city_status (city_id, status),
@@ -65,7 +76,7 @@ async function runMigration() {
       KEY idx_spare_parts_status_created (status, created_at),
       KEY idx_spare_parts_status_price (status, price),
       CONSTRAINT spare_parts_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE,
-      CONSTRAINT spare_parts_type_fk FOREIGN KEY (vehicle_type_id) REFERENCES car_types (id) ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT spare_parts_type_fk FOREIGN KEY (vehicle_type_id) REFERENCES car_types (id) ON DELETE SET NULL ON UPDATE CASCADE,
       CONSTRAINT spare_parts_state_fk FOREIGN KEY (state_id) REFERENCES states (id) ON DELETE SET NULL ON UPDATE CASCADE,
       CONSTRAINT spare_parts_district_fk FOREIGN KEY (district_id) REFERENCES districts (id) ON DELETE SET NULL ON UPDATE CASCADE,
       CONSTRAINT spare_parts_city_fk FOREIGN KEY (city_id) REFERENCES cities (id) ON DELETE SET NULL ON UPDATE CASCADE,
@@ -73,6 +84,31 @@ async function runMigration() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
   `);
   console.log('✅ Verified spare_parts table.');
+
+  // Ensure part_type column & nullable vehicle_type_id exist on pre-existing spare_parts tables
+  const [spPtCols] = await sequelize.query("SHOW COLUMNS FROM spare_parts LIKE 'part_type'");
+  if (!spPtCols || spPtCols.length === 0) {
+    await sequelize.query(`
+      ALTER TABLE spare_parts
+      ADD COLUMN part_type ENUM('wheels-and-tyres','audio-and-other-accessories','other-spare-parts') NULL DEFAULT NULL AFTER vehicle_type_id,
+      ADD KEY idx_spare_parts_part_type_status (part_type, status);
+    `);
+    console.log('✅ Added spare_parts.part_type column.');
+  }
+
+  const [spVtCols] = await sequelize.query("SHOW COLUMNS FROM spare_parts LIKE 'vehicle_type_id'");
+  if (spVtCols[0] && spVtCols[0].Null === 'NO') {
+    await sequelize.query(`ALTER TABLE spare_parts DROP FOREIGN KEY spare_parts_type_fk;`).catch(() => {});
+    await sequelize.query(`
+      ALTER TABLE spare_parts
+      MODIFY COLUMN vehicle_type_id CHAR(36) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin NULL DEFAULT NULL;
+    `);
+    await sequelize.query(`
+      ALTER TABLE spare_parts
+      ADD CONSTRAINT spare_parts_type_fk FOREIGN KEY (vehicle_type_id) REFERENCES car_types (id) ON DELETE SET NULL ON UPDATE CASCADE;
+    `).catch(() => {});
+    console.log('✅ Updated spare_parts.vehicle_type_id to allow NULL.');
+  }
 
   // 2. Create spare_part_images table if not exists
   await sequelize.query(`
@@ -108,7 +144,7 @@ async function runMigration() {
     }
   }
 
-  // 4. Make requirements.brand_id nullable and add requirements.vehicle_category
+  // 4. Update requirements table (brand_id nullable, add vehicle_category & part_type)
   const [reqBrandCols] = await sequelize.query("SHOW COLUMNS FROM requirements LIKE 'brand_id'");
   if (reqBrandCols[0] && reqBrandCols[0].Null === 'NO') {
     await sequelize.query(`
@@ -127,7 +163,16 @@ async function runMigration() {
     console.log('✅ Added requirements.vehicle_category column.');
   }
 
-  // 5. Seed Spare parts category & 3 CarType entries inside a transaction
+  const [reqPtCols] = await sequelize.query("SHOW COLUMNS FROM requirements LIKE 'part_type'");
+  if (!reqPtCols || reqPtCols.length === 0) {
+    await sequelize.query(`
+      ALTER TABLE requirements
+      ADD COLUMN part_type ENUM('wheels-and-tyres','audio-and-other-accessories','other-spare-parts') NULL DEFAULT NULL AFTER vehicle_type_id;
+    `);
+    console.log('✅ Added requirements.part_type column.');
+  }
+
+  // 5. Replace old spare-parts CarType rows with Cars, Bikes, Scooty, Commercial under Spare parts category
   const tx = await sequelize.transaction();
   try {
     let spareCat = await Category.findOne({ where: { slug: 'spare-parts' }, transaction: tx });
@@ -142,7 +187,32 @@ async function runMigration() {
       console.log('✅ Created Spare parts category.');
     }
 
-    for (const item of SPARE_PART_TYPES) {
+    // Backfill part_type on any existing spare_parts/requirements before removing legacy rows from car_types
+    const legacyTypes = await CarType.findAll({
+      where: { category_id: spareCat.id, slug: LEGACY_PART_TYPE_SLUGS },
+      transaction: tx,
+    });
+
+    for (const lt of legacyTypes) {
+      await sequelize.query(
+        'UPDATE spare_parts SET part_type = COALESCE(part_type, :slug), vehicle_type_id = NULL WHERE vehicle_type_id = :id',
+        { replacements: { slug: lt.slug, id: lt.id }, transaction: tx }
+      );
+      await sequelize.query(
+        'UPDATE requirements SET part_type = COALESCE(part_type, :slug), vehicle_type_id = NULL WHERE vehicle_type_id = :id',
+        { replacements: { slug: lt.slug, id: lt.id }, transaction: tx }
+      );
+    }
+
+    const removedCount = await CarType.destroy({
+      where: { category_id: spareCat.id, slug: LEGACY_PART_TYPE_SLUGS },
+      transaction: tx,
+    });
+    if (removedCount > 0) {
+      console.log(`✅ Removed ${removedCount} old spare-part rows from car_types.`);
+    }
+
+    for (const item of SPARE_PART_CATEGORY_TYPES) {
       let existing = await CarType.findOne({
         where: { slug: item.slug },
         transaction: tx,
@@ -156,7 +226,7 @@ async function runMigration() {
           order: item.order,
           is_active: true,
         }, { transaction: tx });
-        console.log(`✅ Seeded spare part type: ${item.name} (${existing.id})`);
+        console.log(`✅ Seeded spare-parts category type: ${item.name} (${existing.id})`);
       } else {
         await existing.update({
           name: item.name,
@@ -164,7 +234,7 @@ async function runMigration() {
           order: item.order,
           is_active: true,
         }, { transaction: tx });
-        console.log(`✅ Updated spare part type: ${item.name} (${existing.id})`);
+        console.log(`✅ Updated spare-parts category type: ${item.name} (${existing.id})`);
       }
     }
 
@@ -186,4 +256,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { runMigration, SPARE_PART_TYPES };
+module.exports = { runMigration, SPARE_PART_CATEGORY_TYPES, LEGACY_PART_TYPE_SLUGS };

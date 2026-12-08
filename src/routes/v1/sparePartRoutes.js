@@ -55,9 +55,11 @@ router.post(
 // ─── Public Spare Parts Listings List ───────────────────────────
 router.get('/', optionalAuth, sparePartController.getSpareParts);
 
-// ─── Spare Part Catalog: Types & Filters (BEFORE /:id) ──────────
+// ─── Spare Part Catalog: Types, Categories & Filters (BEFORE /:id)
 router.get('/types', sparePartController.getSparePartTypes);
+router.get('/part-types', sparePartController.getSparePartTypes);
 router.get('/vehicle-types', sparePartController.getSparePartTypes);
+router.get('/categories', sparePartController.getSparePartCategories);
 router.get('/filters', sparePartController.getSparePartFilters);
 
 // ─── Current Seller's Spare Parts (BEFORE /:id) ─────────────────

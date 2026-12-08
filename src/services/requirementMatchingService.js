@@ -275,10 +275,11 @@ exports.matchRequirementsForCommercialVehicle = async (commercialVehicleId) => {
 };
 
 const STOP_WORDS = new Set(['need', 'want', 'looking', 'for', 'the', 'and', 'with', 'any', 'buy', 'spare', 'part', 'parts', 'item']);
+const { PART_TYPE_LABELS } = require('../validations/sparePartValidation');
 
 /**
  * Matches active buying requirements against a newly created or updated spare part listing.
- * Matches on vehicle_type_id (part type), vehicle_category, price range, optional condition, and description/title keywords.
+ * Matches on part_type, vehicle_type_id, vehicle_category, price range, optional condition, and description/title keywords.
  *
  * @param {string} sparePartId - The ID of the listed spare part
  */
@@ -303,12 +304,6 @@ exports.matchRequirementsForSparePart = async (sparePartId) => {
       [Op.and]: [
         {
           [Op.or]: [
-            { vehicle_type_id: null },
-            { vehicle_type_id: part.vehicle_type_id },
-          ],
-        },
-        {
-          [Op.or]: [
             { min_price: null },
             { min_price: { [Op.lte]: part.price } },
           ],
@@ -321,6 +316,24 @@ exports.matchRequirementsForSparePart = async (sparePartId) => {
         },
       ],
     };
+
+    if (part.part_type) {
+      whereConditions[Op.and].push({
+        [Op.or]: [
+          { part_type: null },
+          { part_type: part.part_type },
+        ],
+      });
+    }
+
+    if (part.vehicle_type_id) {
+      whereConditions[Op.and].push({
+        [Op.or]: [
+          { vehicle_type_id: null },
+          { vehicle_type_id: part.vehicle_type_id },
+        ],
+      });
+    }
 
     if (part.vehicle_category && part.vehicle_category !== 'all') {
       whereConditions[Op.and].push({
@@ -340,6 +353,7 @@ exports.matchRequirementsForSparePart = async (sparePartId) => {
       part.description,
       part.brand_name,
       part.condition,
+      part.part_type ? PART_TYPE_LABELS[part.part_type] : null,
       part.vehicleType?.name,
     ]
       .filter(Boolean)

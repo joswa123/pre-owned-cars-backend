@@ -38,9 +38,10 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
   let district;
   let city;
 
-  let wheelsType;
-  let audioType;
-  let otherPartType;
+  let carsCategoryType;
+  let bikesCategoryType;
+  let scootyCategoryType;
+  let commercialCategoryType;
   let motorcycleType;
 
   let carWheelPartId;
@@ -101,9 +102,10 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
     const spareCat = await Category.findOne({ where: { slug: 'spare-parts' } });
     const bikeCat = await Category.findOne({ where: { slug: 'bike' } });
 
-    wheelsType = await CarType.findOne({ where: { slug: 'wheels-and-tyres', category_id: spareCat.id } });
-    audioType = await CarType.findOne({ where: { slug: 'audio-and-other-accessories', category_id: spareCat.id } });
-    otherPartType = await CarType.findOne({ where: { slug: 'other-spare-parts', category_id: spareCat.id } });
+    carsCategoryType = await CarType.findOne({ where: { slug: 'cars', category_id: spareCat.id } });
+    bikesCategoryType = await CarType.findOne({ where: { slug: 'bikes', category_id: spareCat.id } });
+    scootyCategoryType = await CarType.findOne({ where: { slug: 'scooty', category_id: spareCat.id } });
+    commercialCategoryType = await CarType.findOne({ where: { slug: 'commercial', category_id: spareCat.id } });
     motorcycleType = await CarType.findOne({ where: { slug: 'motorcycles', category_id: bikeCat.id } });
 
     const existingReason = await ReportReason.findOne({ where: { is_active: true } });
@@ -135,23 +137,37 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
   });
 
   describe('1. Spare Parts Taxonomy & Filters', () => {
-    it('GET /api/v1/spare-parts/types and /api/v1/types?category=spare-parts return the 3 spare part types', async () => {
-      const [spTypesRes, globalTypesRes, filtersRes] = await Promise.all([
+    it('GET /api/v1/types?category=spare-parts returns vehicle categories (Cars, Bikes, Scooty, Commercial) and /api/v1/spare-parts/types returns the 3 item part types', async () => {
+      const [spCategoriesRes, spTypesRes, globalTypesRes, filtersRes] = await Promise.all([
+        request(app).get('/api/v1/spare-parts/categories'),
         request(app).get('/api/v1/spare-parts/types'),
         request(app).get('/api/v1/types?category=spare-parts'),
         request(app).get('/api/v1/spare-parts/filters'),
       ]);
 
-      expect(spTypesRes.status).toBe(200);
-      const slugs = spTypesRes.body.data.map((t) => t.slug);
-      expect(slugs).toEqual(['wheels-and-tyres', 'audio-and-other-accessories', 'other-spare-parts']);
-
       expect(globalTypesRes.status).toBe(200);
       expect(globalTypesRes.body.data.map((t) => t.slug)).toEqual(
-        expect.arrayContaining(['wheels-and-tyres', 'audio-and-other-accessories', 'other-spare-parts'])
+        expect.arrayContaining(['cars', 'bikes', 'scooty', 'commercial'])
       );
 
+      expect(spCategoriesRes.status).toBe(200);
+      expect(spCategoriesRes.body.data.map((t) => t.slug)).toEqual(
+        expect.arrayContaining(['cars', 'bikes', 'scooty', 'commercial'])
+      );
+
+      expect(spTypesRes.status).toBe(200);
+      const partSlugs = spTypesRes.body.data.map((t) => t.slug);
+      expect(partSlugs).toEqual(['wheels-and-tyres', 'audio-and-other-accessories', 'other-spare-parts']);
+
       expect(filtersRes.status).toBe(200);
+      expect(filtersRes.body.data.categories.map((c) => c.slug)).toEqual(
+        expect.arrayContaining(['cars', 'bikes', 'scooty', 'commercial'])
+      );
+      expect(filtersRes.body.data.types.map((t) => t.slug)).toEqual([
+        'wheels-and-tyres',
+        'audio-and-other-accessories',
+        'other-spare-parts',
+      ]);
       expect(filtersRes.body.data.vehicle_categories.map((c) => c.value)).toEqual(
         expect.arrayContaining(['all', 'car', 'bike', 'scooty', 'commercial'])
       );
@@ -165,6 +181,7 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         .post('/api/v1/spare-parts')
         .set('Authorization', `Bearer ${dealerToken}`)
         .send({
+          part_type: 'wheels-and-tyres',
           vehicle_type_id: motorcycleType.id,
           title: 'Invalid Type Test',
           price: 4500,
@@ -176,8 +193,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         .post('/api/v1/spare-parts')
         .set('Authorization', `Bearer ${dealerToken}`)
         .send({
-          vehicle_type_id: wheelsType.id,
-          vehicle_category: 'car',
+          part_type: 'wheels-and-tyres',
+          vehicle_type_id: carsCategoryType.id,
           brand_name: 'Michelin',
           condition: 'used',
           title: `Michelin 15-inch Car Alloy Tyres Set ${suffix}`,
@@ -191,7 +208,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         });
 
       expect(resCarWheel.status).toBe(201);
-      expect(resCarWheel.body.data.spare_part.vehicle_type_id).toBe(wheelsType.id);
+      expect(resCarWheel.body.data.spare_part.part_type).toBe('wheels-and-tyres');
+      expect(resCarWheel.body.data.spare_part.vehicle_type_id).toBe(carsCategoryType.id);
       expect(resCarWheel.body.data.spare_part.vehicle_category).toBe('car');
       expect(resCarWheel.body.data.spare_part.condition).toBe('used');
       expect(resCarWheel.body.data.spare_part.brand_name).toBe('Michelin');
@@ -212,15 +230,17 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         });
 
       expect(resBikeAudio.status).toBe(201);
-      expect(resBikeAudio.body.data.spare_part.vehicle_type_id).toBe(audioType.id);
+      expect(resBikeAudio.body.data.spare_part.part_type).toBe('audio-and-other-accessories');
+      expect(resBikeAudio.body.data.spare_part.vehicle_type_id).toBe(bikesCategoryType.id);
       expect(resBikeAudio.body.data.spare_part.vehicle_category).toBe('bike');
       expect(resBikeAudio.body.data.spare_part.condition).toBe('new');
       bikeAudioPartId = resBikeAudio.body.data.spare_part.id;
     });
 
-    it('GET /api/v1/spare-parts filters by type, vehicle_category, condition, brand_name, price & search; cars/bikes/commercial exclude spare parts', async () => {
+    it('GET /api/v1/spare-parts filters by part_type, vehicle_type_id, vehicle_category, condition, brand_name, price & search; cars/bikes/commercial exclude spare parts', async () => {
       const [
         typeRes,
+        vtypeRes,
         vcatCarRes,
         condUsedRes,
         brandRes,
@@ -230,7 +250,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         meRes,
         dealerSpRes,
       ] = await Promise.all([
-        request(app).get('/api/v1/spare-parts?type=wheels-and-tyres'),
+        request(app).get('/api/v1/spare-parts?part_type=wheels-and-tyres'),
+        request(app).get(`/api/v1/spare-parts?vehicle_type_id=${carsCategoryType.id}`),
         request(app).get('/api/v1/spare-parts?vehicle_category=car'),
         request(app).get('/api/v1/spare-parts?condition=used'),
         request(app).get('/api/v1/spare-parts?brand_name=Sony'),
@@ -244,6 +265,10 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
       expect(typeRes.status).toBe(200);
       expect(typeRes.body.data.spare_parts.map((p) => p.id)).toContain(carWheelPartId);
       expect(typeRes.body.data.spare_parts.map((p) => p.id)).not.toContain(bikeAudioPartId);
+
+      expect(vtypeRes.status).toBe(200);
+      expect(vtypeRes.body.data.spare_parts.map((p) => p.id)).toContain(carWheelPartId);
+      expect(vtypeRes.body.data.spare_parts.map((p) => p.id)).not.toContain(bikeAudioPartId);
 
       expect(vcatCarRes.status).toBe(200);
       expect(vcatCarRes.body.data.spare_parts.map((p) => p.id)).toContain(carWheelPartId);
@@ -330,7 +355,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         .set('Authorization', `Bearer ${buyerToken}`)
         .send({
           target_type: 'spare_part',
-          vehicle_type_id: wheelsType.id,
+          part_type: 'wheels-and-tyres',
+          vehicle_type_id: carsCategoryType.id,
           vehicle_category: 'car',
           max_price: 25000,
           purchase_plan_days: 30,
@@ -340,6 +366,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
       expect(reqCreateRes.status).toBe(201);
       expect(reqCreateRes.body.data.target_type).toBe('spare_part');
       expect(reqCreateRes.body.data.brand_id).toBeNull();
+      expect(reqCreateRes.body.data.part_type).toBe('wheels-and-tyres');
+      expect(reqCreateRes.body.data.vehicle_type_id).toBe(carsCategoryType.id);
       createdReqId = reqCreateRes.body.data.id;
 
       const matchRes = await request(app)
@@ -353,7 +381,8 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         .post('/api/v1/spare-parts')
         .set('Authorization', `Bearer ${dealerToken}`)
         .send({
-          vehicle_type_id: wheelsType.id,
+          part_type: 'wheels-and-tyres',
+          vehicle_type_id: carsCategoryType.id,
           vehicle_category: 'car',
           brand_name: 'MRF',
           condition: 'used',

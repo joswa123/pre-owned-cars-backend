@@ -14,6 +14,34 @@ const VEHICLE_CATEGORY_MAP = {
   commercials: 'commercial',
 };
 
+const PART_TYPE_OPTIONS = [
+  { slug: 'wheels-and-tyres', name: 'Wheels & Tyres', order: 1 },
+  { slug: 'audio-and-other-accessories', name: 'Audio & Other Accessories', order: 2 },
+  { slug: 'other-spare-parts', name: 'Other Spare Parts', order: 3 },
+];
+
+const PART_TYPE_MAP = {
+  'wheels-and-tyres': 'wheels-and-tyres',
+  'wheels_and_tyres': 'wheels-and-tyres',
+  'wheels & tyres': 'wheels-and-tyres',
+  'wheels and tyres': 'wheels-and-tyres',
+  'audio-and-other-accessories': 'audio-and-other-accessories',
+  'audio_and_other_accessories': 'audio-and-other-accessories',
+  'audio & other accessories': 'audio-and-other-accessories',
+  'audio and other accessories': 'audio-and-other-accessories',
+  'other-spare-parts': 'other-spare-parts',
+  'other_spare_parts': 'other-spare-parts',
+  'other spare parts': 'other-spare-parts',
+  'others': 'other-spare-parts',
+  'other': 'other-spare-parts',
+};
+
+const PART_TYPE_LABELS = {
+  'wheels-and-tyres': 'Wheels & Tyres',
+  'audio-and-other-accessories': 'Audio & Other Accessories',
+  'other-spare-parts': 'Other Spare Parts',
+};
+
 const CONDITIONS_IN = ['new', 'used'];
 const STATUS_TYPES_IN = ['active', 'sold', 'deleted', 'expired'];
 const SORT_BY_WHITELIST = ['created_at', 'price', 'views_count'];
@@ -27,6 +55,12 @@ const normalizeVehicleCategory = (val) => {
   if (!val) return 'all';
   const lower = String(val).trim().toLowerCase();
   return VEHICLE_CATEGORY_MAP[lower] || null;
+};
+
+const normalizePartType = (val) => {
+  if (val === undefined || val === null || String(val).trim() === '') return null;
+  const lower = String(val).trim().toLowerCase();
+  return PART_TYPE_MAP[lower] || null;
 };
 
 const normalizeCondition = (val) => {
@@ -45,6 +79,15 @@ const vehicleCategoryValidator = Joi.string()
     return value;
   });
 
+const partTypeValidator = Joi.string()
+  .trim()
+  .custom((value, helpers) => {
+    if (!normalizePartType(value)) {
+      return helpers.error('any.only', { valids: PART_TYPE_OPTIONS.map((p) => p.slug) });
+    }
+    return value;
+  });
+
 const conditionValidator = Joi.string()
   .trim()
   .custom((value, helpers) => {
@@ -56,8 +99,11 @@ const conditionValidator = Joi.string()
   });
 
 const createSparePartSchema = Joi.object({
+  part_type: partTypeValidator.optional().allow('', null),
+  partType: partTypeValidator.optional().allow('', null),
   type: optionalHybridId,
   type_id: optionalHybridId,
+
   vehicle_type_id: optionalHybridId,
   vehicle_type: optionalHybridId,
   vehicleType: optionalHybridId,
@@ -96,15 +142,18 @@ const createSparePartSchema = Joi.object({
   secondary_images: Joi.array().items(Joi.string().uri()).optional(),
   images: Joi.array().items(Joi.string().uri()).optional(),
 })
-  .or('type', 'type_id', 'vehicle_type_id', 'vehicle_type', 'vehicleType', 'vehicleTypeId')
+  .or('part_type', 'partType', 'type', 'type_id', 'vehicle_type_id', 'vehicle_type', 'vehicleType', 'vehicleTypeId')
   .messages({
-    'object.missing': 'Spare part type (vehicle_type_id or type) is required.',
+    'object.missing': 'Spare part type (part_type or type) is required.',
   })
   .unknown(true);
 
 const updateSparePartSchema = Joi.object({
+  part_type: partTypeValidator.optional().allow('', null),
+  partType: partTypeValidator.optional().allow('', null),
   type: optionalHybridId,
   type_id: optionalHybridId,
+
   vehicle_type_id: optionalHybridId,
   vehicle_type: optionalHybridId,
   vehicleType: optionalHybridId,
@@ -157,6 +206,8 @@ const querySparePartSchema = Joi.object({
   sort_order: Joi.string().valid('ASC', 'DESC', 'asc', 'desc').optional(),
   sortOrder: Joi.string().valid('ASC', 'DESC', 'asc', 'desc').optional(),
 
+  part_type: Joi.string().optional(),
+  partType: Joi.string().optional(),
   type: Joi.string().optional(),
   type_id: Joi.string().optional(),
   vehicle_type_id: Joi.string().optional(),
@@ -167,6 +218,7 @@ const querySparePartSchema = Joi.object({
   vehicle_category: Joi.string().optional(),
   vehicleCategory: Joi.string().optional(),
   compatible_category: Joi.string().optional(),
+  category: Joi.string().optional(),
   include_universal: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')).optional(),
 
   condition: Joi.string().optional(),
@@ -198,8 +250,24 @@ const querySparePartSchema = Joi.object({
 const mapToSparePartDbValues = (raw = {}) => {
   const mapped = {};
 
-  const rawType = raw.vehicle_type_id ?? raw.type_id ?? raw.type ?? raw.vehicle_type ?? raw.vehicleType ?? raw.vehicleTypeId;
-  if (rawType !== undefined) mapped.vehicle_type_id = rawType;
+  const explicitPartType = raw.part_type ?? raw.partType;
+  const fallbackTypeAsPart = raw.type ?? raw.type_id;
+  if (explicitPartType !== undefined) {
+    mapped.part_type = normalizePartType(explicitPartType);
+  } else if (fallbackTypeAsPart !== undefined && normalizePartType(fallbackTypeAsPart)) {
+    mapped.part_type = normalizePartType(fallbackTypeAsPart);
+  }
+
+  const rawVehicleType = raw.vehicle_type_id ?? raw.vehicle_type ?? raw.vehicleType ?? raw.vehicleTypeId;
+  if (rawVehicleType !== undefined) {
+    if (normalizePartType(rawVehicleType) && !mapped.part_type) {
+      mapped.part_type = normalizePartType(rawVehicleType);
+    } else {
+      mapped.vehicle_type_id = rawVehicleType;
+    }
+  } else if (fallbackTypeAsPart !== undefined && !normalizePartType(fallbackTypeAsPart)) {
+    mapped.vehicle_type_id = fallbackTypeAsPart;
+  }
 
   const rawVcat = raw.vehicle_category ?? raw.vehicleCategory ?? raw.compatible_category ?? raw.category;
   if (rawVcat !== undefined) {
@@ -238,6 +306,9 @@ module.exports = {
   querySparePartSchema,
   mapToSparePartDbValues,
   normalizeVehicleCategory,
+  normalizePartType,
   normalizeCondition,
+  PART_TYPE_OPTIONS,
+  PART_TYPE_LABELS,
   SORT_BY_WHITELIST,
 };

@@ -195,6 +195,11 @@ exports.getSparePartTypes = catchAsync(async (req, res) => {
   res.status(200).json({ status: 'success', data: types });
 });
 
+exports.getSparePartCategories = catchAsync(async (req, res) => {
+  const categories = await sparePartService.getSparePartCategoriesWithCounts(req.query);
+  res.status(200).json({ status: 'success', data: categories });
+});
+
 exports.getSparePartFilters = catchAsync(async (req, res) => {
   const filters = await sparePartService.getSparePartFiltersMetadata(req.query);
   res.status(200).json({ status: 'success', data: filters });

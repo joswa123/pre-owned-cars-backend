@@ -36,6 +36,11 @@ const Requirement = sequelize.define('Requirement', {
     references: { model: 'car_types', key: 'id' },
     onDelete: 'SET NULL',
   },
+  part_type: {
+    type: DataTypes.ENUM('wheels-and-tyres', 'audio-and-other-accessories', 'other-spare-parts'),
+    allowNull: true,
+    defaultValue: null,
+  },
   vehicle_category: {
     type: DataTypes.ENUM('all', 'car', 'bike', 'scooty', 'commercial'),
     allowNull: true,
