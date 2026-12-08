@@ -22,25 +22,27 @@ const wishlistWriteSchema = Joi.object({
   commercialId: uuidString.optional(),
   bike_id: uuidString.optional(),
   bikeId: uuidString.optional(),
+  spare_part_id: uuidString.optional(),
+  sparePartId: uuidString.optional(),
   id: uuidString.optional(),
   target_type: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial', 'bike')
+    .valid('car', 'commercial', 'bike', 'spare_part')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial, bike',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part',
     }),
   targetType: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial', 'bike')
+    .valid('car', 'commercial', 'bike', 'spare_part')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial, bike',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part',
     }),
 })
-  .or('target_id', 'targetId', 'car_id', 'carId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'bike_id', 'bikeId', 'id')
+  .or('target_id', 'targetId', 'car_id', 'carId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'bike_id', 'bikeId', 'spare_part_id', 'sparePartId', 'id')
   .unknown(true)
   .messages({
     'object.missing': 'Either target_id or car_id is required',
@@ -54,11 +56,11 @@ const wishlistQuerySchema = Joi.object({
   target_type: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial', 'bike', 'all')
+    .valid('car', 'commercial', 'bike', 'spare_part', 'all')
     .optional()
     .default('car')
     .messages({
-      'any.only': 'target_type must be one of: car, commercial, bike, all',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part, all',
     }),
 }).unknown(true);
 
@@ -78,24 +80,26 @@ const wishlistDeleteSchema = Joi.object({
   commercialId: uuidString.optional(),
   bike_id: uuidString.optional(),
   bikeId: uuidString.optional(),
+  spare_part_id: uuidString.optional(),
+  sparePartId: uuidString.optional(),
   target_type: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial', 'bike')
+    .valid('car', 'commercial', 'bike', 'spare_part')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial, bike',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part',
     }),
   targetType: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial', 'bike')
+    .valid('car', 'commercial', 'bike', 'spare_part')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial, bike',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part',
     }),
 })
-  .or('id', 'carId', 'car_id', 'target_id', 'targetId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'bike_id', 'bikeId')
+  .or('id', 'carId', 'car_id', 'target_id', 'targetId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'bike_id', 'bikeId', 'spare_part_id', 'sparePartId')
   .unknown(true)
   .messages({
     'object.missing': 'Either target_id or car_id is required',

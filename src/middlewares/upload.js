@@ -338,6 +338,7 @@ function createUpload(folderName, extraParams = {}, fieldName = 'image', maxFile
 const MAX_CAR_IMAGES = parseInt(process.env.MAX_CAR_IMAGES, 10) || 20;
 const MAX_COMMERCIAL_IMAGES = 10;
 const MAX_BIKE_IMAGES = 12;
+const MAX_SPARE_PART_IMAGES = 12;
 
 const FIELD_MAX_COUNTS = {
   primary_image: 1,
@@ -547,6 +548,46 @@ const bikeMediaUploadRaw = multer({
   { name: 'audio', maxCount: 1 },
 ]);
 
+const sparePartMediaCloudinaryStorage = new CloudinaryStorage({
+  cloudinary,
+  params: async (req, file) => {
+    const sparePartId = req.sparePartId || req.params?.id || req.body?.spare_part_id || crypto.randomUUID();
+    req.sparePartId = sparePartId;
+    const uuid = crypto.randomUUID();
+    const prefix = file.fieldname === 'primary_image' ? 'primary' : 'spare-part';
+    return {
+      folder: `autodeal4u/spare-parts/${sparePartId}`,
+      resource_type: 'image',
+      allowed_formats: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp'],
+      transformation: IMAGE_UPLOAD_TRANSFORMATION,
+      public_id: `${prefix}-${uuid}`,
+    };
+  },
+});
+
+const sparePartMediaStorage = isTestEnv
+  ? {
+      _handleFile(req, file, cb) {
+        return createTestMediaStorage('image')._handleFile(req, file, cb);
+      },
+      _removeFile(req, file, cb) {
+        cb(null);
+      },
+    }
+  : sparePartMediaCloudinaryStorage;
+
+const sparePartMediaUploadRaw = multer({
+  storage: sparePartMediaStorage,
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+  },
+  fileFilter: imageFileFilter,
+}).fields([
+  { name: 'primary_image', maxCount: 1 },
+  { name: 'secondary_images', maxCount: MAX_SPARE_PART_IMAGES },
+  { name: 'images', maxCount: MAX_SPARE_PART_IMAGES },
+]);
+
 // ─── Named Exports ─────────────────────────────────────
 module.exports = {
   uploadVideo: wrapMulter(uploadVideoRaw.single('video')),
@@ -554,8 +595,10 @@ module.exports = {
   carMediaUpload: wrapMulter(carMediaUploadRaw),
   commercialMediaUpload: wrapMulter(commercialMediaUploadRaw),
   bikeMediaUpload: wrapMulter(bikeMediaUploadRaw),
+  sparePartMediaUpload: wrapMulter(sparePartMediaUploadRaw),
   MAX_COMMERCIAL_IMAGES,
   MAX_BIKE_IMAGES,
+  MAX_SPARE_PART_IMAGES,
   wrapMulter,
   MAX_CAR_IMAGES,
   FIELD_MAX_COUNTS,

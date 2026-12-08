@@ -6,6 +6,8 @@ const {
   CommercialVehicleImage,
   Bike,
   BikeImage,
+  SparePart,
+  SparePartImage,
   User,
   District,
   DealerProfile,
@@ -88,6 +90,18 @@ const invalidateWishlistCaches = async (userId, targetId, sellerId = null, targe
         await clearHttpCache('/api/v1/bikes');
         await clearHttpCache('/api/bikes');
         await clearHttpCache('/api/v1/search');
+      } else if (type === 'spare_part') {
+        await clearCache(`spare_part:${targetId}`);
+        await clearCacheByPattern('spare_part:*');
+        await clearCacheByPattern('spare_parts:*');
+        await clearCacheByPattern(`spare_part:wishlists:${targetId}:*`);
+        await clearCacheByPattern('seller:*');
+        await clearCacheByPattern('dealer:*');
+        await clearCacheByPattern('global_search:*');
+        await clearHttpCache(`/api/v1/spare-parts/${targetId}`);
+        await clearHttpCache('/api/v1/spare-parts');
+        await clearHttpCache('/api/spare-parts');
+        await clearHttpCache('/api/v1/search');
       } else {
         await clearCache(`car:${targetId}`);
         await clearCacheByPattern('cars:*');
@@ -140,10 +154,11 @@ const maskPhone = (phone) => {
 
 const normalizeTargetType = (targetType = 'car') => {
   const type = String(targetType || 'car').trim().toLowerCase();
-  if (!['car', 'commercial', 'bike'].includes(type)) {
-    throw new AppError('target_type must be one of: car, commercial, bike', 400);
+  const mapped = (type === 'spare-parts' || type === 'spare_parts' || type === 'sparepart') ? 'spare_part' : type;
+  if (!['car', 'commercial', 'bike', 'spare_part'].includes(mapped)) {
+    throw new AppError('target_type must be one of: car, commercial, bike, spare_part', 400);
   }
-  return type;
+  return mapped;
 };
 
 const resolveVehicleType = async (targetId, explicitType = null) => {
@@ -156,6 +171,8 @@ const resolveVehicleType = async (targetId, explicitType = null) => {
         if (commExists) return 'commercial';
         const bikeExists = await Bike.findByPk(targetId, { attributes: ['id'] });
         if (bikeExists) return 'bike';
+        const partExists = await SparePart.findByPk(targetId, { attributes: ['id'] });
+        if (partExists) return 'spare_part';
       }
     }
     return normalized;
@@ -165,6 +182,8 @@ const resolveVehicleType = async (targetId, explicitType = null) => {
     if (commercial) return 'commercial';
     const bike = await Bike.findByPk(targetId, { attributes: ['id'] });
     if (bike) return 'bike';
+    const sparePart = await SparePart.findByPk(targetId, { attributes: ['id'] });
+    if (sparePart) return 'spare_part';
   }
   return 'car';
 };
@@ -229,6 +248,32 @@ exports.addToWishlist = async (userId, targetId, targetType = null) => {
     };
   }
 
+  if (type === 'spare_part') {
+    const sparePart = await SparePart.findByPk(targetId);
+    if (!sparePart) throw new AppError('Spare part not found', 404);
+    if (sparePart.status !== 'active') {
+      throw new AppError('Only active spare parts can be added to wishlist', 400);
+    }
+
+    const [wishlist, created] = await Wishlist.findOrCreate({
+      where: { user_id: userId, target_type: 'spare_part', target_id: targetId },
+      defaults: { user_id: userId, car_id: null, target_type: 'spare_part', target_id: targetId },
+    });
+    if (created) {
+      await invalidateWishlistCaches(userId, targetId, sparePart.user_id, 'spare_part');
+    }
+    const newCount = await Wishlist.count({
+      where: { target_type: 'spare_part', target_id: targetId },
+    });
+    return {
+      wishlist,
+      data: wishlist,
+      is_wishlisted: true,
+      isWishlist: true,
+      wishlist_count: newCount,
+    };
+  }
+
   const car = await Car.findByPk(targetId);
   if (!car) throw new AppError('Car not found', 404);
 
@@ -279,10 +324,61 @@ exports.toggleWishlist = async (userId, targetId, targetType = null) => {
   let vehicleId = targetId;
 
   if (wishlistEntry) {
-    type = wishlistEntry.target_type === 'commercial' ? 'commercial' : (wishlistEntry.target_type === 'bike' ? 'bike' : 'car');
-    vehicleId = (type === 'commercial' || type === 'bike') ? wishlistEntry.target_id : (wishlistEntry.car_id || wishlistEntry.target_id);
+    type = wishlistEntry.target_type === 'commercial'
+      ? 'commercial'
+      : (wishlistEntry.target_type === 'bike'
+          ? 'bike'
+          : (wishlistEntry.target_type === 'spare_part' ? 'spare_part' : 'car'));
+    vehicleId = (type === 'commercial' || type === 'bike' || type === 'spare_part')
+      ? wishlistEntry.target_id
+      : (wishlistEntry.car_id || wishlistEntry.target_id);
   } else if (!type) {
     type = await resolveVehicleType(vehicleId, null);
+  }
+
+  if (type === 'spare_part') {
+    const sparePart = await SparePart.findByPk(vehicleId);
+    if (!sparePart) throw new AppError('Spare part not found', 404);
+
+    const existing = wishlistEntry || await Wishlist.findOne({
+      where: { user_id: userId, target_type: 'spare_part', target_id: vehicleId },
+    });
+
+    if (existing) {
+      await existing.destroy();
+      await invalidateWishlistCaches(userId, vehicleId, sparePart.user_id, 'spare_part');
+      const newCount = await Wishlist.count({
+        where: { target_type: 'spare_part', target_id: vehicleId },
+      });
+      return {
+        is_wishlisted: false,
+        isWishlist: false,
+        wishlist_count: newCount,
+        message: 'Removed from wishlist',
+      };
+    }
+
+    if (sparePart.status !== 'active') {
+      throw new AppError('Only active spare parts can be added to wishlist', 400);
+    }
+
+    const wishlist = await Wishlist.create({
+      user_id: userId,
+      car_id: null,
+      target_type: 'spare_part',
+      target_id: vehicleId,
+    });
+    await invalidateWishlistCaches(userId, vehicleId, sparePart.user_id, 'spare_part');
+    const newCount = await Wishlist.count({
+      where: { target_type: 'spare_part', target_id: vehicleId },
+    });
+    return {
+      is_wishlisted: true,
+      isWishlist: true,
+      wishlist_count: newCount,
+      message: 'Added to wishlist',
+      data: wishlist,
+    };
   }
 
   if (type === 'bike') {
@@ -453,8 +549,14 @@ exports.removeFromWishlist = async (userId, targetId, targetType = null) => {
   let vehicleId = targetId;
 
   if (wishlistEntry) {
-    resolvedType = wishlistEntry.target_type === 'commercial' ? 'commercial' : (wishlistEntry.target_type === 'bike' ? 'bike' : 'car');
-    vehicleId = (resolvedType === 'commercial' || resolvedType === 'bike') ? wishlistEntry.target_id : (wishlistEntry.car_id || wishlistEntry.target_id);
+    resolvedType = wishlistEntry.target_type === 'commercial'
+      ? 'commercial'
+      : (wishlistEntry.target_type === 'bike'
+          ? 'bike'
+          : (wishlistEntry.target_type === 'spare_part' ? 'spare_part' : 'car'));
+    vehicleId = (resolvedType === 'commercial' || resolvedType === 'bike' || resolvedType === 'spare_part')
+      ? wishlistEntry.target_id
+      : (wishlistEntry.car_id || wishlistEntry.target_id);
   } else {
     if (!resolvedType) {
       resolvedType = await resolveVehicleType(targetId, null);
@@ -466,6 +568,35 @@ exports.removeFromWishlist = async (userId, targetId, targetType = null) => {
   if (wishlistEntry) {
     await wishlistEntry.destroy();
     deletedCount = 1;
+  }
+
+  if (resolvedType === 'spare_part') {
+    const count = await Wishlist.destroy({
+      where: {
+        user_id: userId,
+        target_type: 'spare_part',
+        target_id: vehicleId,
+      },
+    });
+    deletedCount += count;
+
+    const sparePart = await SparePart.findByPk(vehicleId, {
+      attributes: ['id', 'user_id'],
+      paranoid: false,
+    });
+    if (deletedCount > 0) {
+      await invalidateWishlistCaches(userId, vehicleId, sparePart?.user_id || null, 'spare_part');
+    }
+    const newCount = await Wishlist.count({
+      where: { target_type: 'spare_part', target_id: vehicleId },
+    });
+    return {
+      success: true,
+      message: 'Removed from wishlist',
+      isWishlist: false,
+      is_wishlisted: false,
+      wishlist_count: newCount,
+    };
   }
 
   if (resolvedType === 'bike') {
@@ -619,15 +750,32 @@ const buildBikeInclude = () => [
   { model: City, as: 'city', attributes: ['id', 'name'] },
 ];
 
+const buildSparePartInclude = () => [
+  { model: SparePartImage, as: 'images', attributes: ['id', 'image_url', 'is_primary', 'sort_order'] },
+  {
+    model: User,
+    as: 'seller',
+    attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city', 'state', 'profile_picture'],
+    include: [
+      { model: District, as: 'district', attributes: ['name'] },
+      { model: DealerProfile, as: 'dealerProfile', attributes: ['company_name'] },
+    ],
+  },
+  { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+  { model: State, as: 'state', attributes: ['id', 'name', 'code'] },
+  { model: District, as: 'district', attributes: ['id', 'name'] },
+  { model: City, as: 'city', attributes: ['id', 'name'] },
+];
+
 /**
- * Get user's wishlist items filtered by target_type ('car' | 'commercial' | 'bike' | 'all').
- * Legacy safeguard: defaults strictly to 'car' so older clients without ?target_type never receive commercial/bike objects.
+ * Get user's wishlist items filtered by target_type ('car' | 'commercial' | 'bike' | 'spare_part' | 'all').
+ * Legacy safeguard: defaults strictly to 'car' so older clients without ?target_type never receive other objects.
  */
 exports.getWishlist = async (userId, options = {}) => {
   const opts = typeof options === 'string' ? { targetType: options } : (options || {});
   const requestedType = String(opts.targetType || 'car').trim().toLowerCase();
-  if (!['car', 'commercial', 'bike', 'all'].includes(requestedType)) {
-    throw new AppError('target_type must be one of: car, commercial, bike, all', 400);
+  if (!['car', 'commercial', 'bike', 'spare_part', 'all'].includes(requestedType)) {
+    throw new AppError('target_type must be one of: car, commercial, bike, spare_part, all', 400);
   }
 
   const baseUrl = opts.baseUrl || process.env.BASE_URL || 'https://pre-owned-cars-backend.onrender.com';
@@ -636,10 +784,8 @@ exports.getWishlist = async (userId, options = {}) => {
   const where = { user_id: userId };
   if (requestedType === 'car') {
     where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
-  } else if (requestedType === 'commercial') {
-    where.target_type = 'commercial';
-  } else if (requestedType === 'bike') {
-    where.target_type = 'bike';
+  } else if (requestedType === 'commercial' || requestedType === 'bike' || requestedType === 'spare_part') {
+    where.target_type = requestedType;
   }
 
   const entries = await Wishlist.findAll({
@@ -657,11 +803,14 @@ exports.getWishlist = async (userId, options = {}) => {
   const carIds = [];
   const commercialIds = [];
   const bikeIds = [];
+  const sparePartIds = [];
   for (const entry of entries) {
     if (entry.target_type === 'commercial') {
       if (entry.target_id) commercialIds.push(entry.target_id);
     } else if (entry.target_type === 'bike') {
       if (entry.target_id) bikeIds.push(entry.target_id);
+    } else if (entry.target_type === 'spare_part') {
+      if (entry.target_id) sparePartIds.push(entry.target_id);
     } else {
       const cid = entry.car_id || entry.target_id;
       if (cid) carIds.push(cid);
@@ -671,8 +820,9 @@ exports.getWishlist = async (userId, options = {}) => {
   const uniqueCarIds = [...new Set(carIds)];
   const uniqueCommercialIds = [...new Set(commercialIds)];
   const uniqueBikeIds = [...new Set(bikeIds)];
+  const uniqueSparePartIds = [...new Set(sparePartIds)];
 
-  const [cars, commercials, bikes, commercialWishlistCounts, carWishlistCounts, bikeWishlistCounts] = await Promise.all([
+  const [cars, commercials, bikes, spareParts, commercialWishlistCounts, carWishlistCounts, bikeWishlistCounts, sparePartWishlistCounts] = await Promise.all([
     uniqueCarIds.length > 0
       ? Car.findAll({ where: { id: { [Op.in]: uniqueCarIds } }, include: buildCarInclude() })
       : Promise.resolve([]),
@@ -686,6 +836,12 @@ exports.getWishlist = async (userId, options = {}) => {
       ? Bike.findAll({
           where: { id: { [Op.in]: uniqueBikeIds } },
           include: buildBikeInclude(),
+        })
+      : Promise.resolve([]),
+    uniqueSparePartIds.length > 0
+      ? SparePart.findAll({
+          where: { id: { [Op.in]: uniqueSparePartIds } },
+          include: buildSparePartInclude(),
         })
       : Promise.resolve([]),
     uniqueCommercialIds.length > 0
@@ -726,11 +882,23 @@ exports.getWishlist = async (userId, options = {}) => {
           raw: true,
         })
       : Promise.resolve([]),
+    uniqueSparePartIds.length > 0
+      ? Wishlist.findAll({
+          where: {
+            target_type: 'spare_part',
+            target_id: { [Op.in]: uniqueSparePartIds },
+          },
+          attributes: ['target_id', [sequelize.fn('COUNT', sequelize.col('id')), 'wishlist_count']],
+          group: ['target_id'],
+          raw: true,
+        })
+      : Promise.resolve([]),
   ]);
 
   const carMap = new Map(cars.map((c) => [c.id, c]));
   const commercialMap = new Map(commercials.map((v) => [v.id, v]));
   const bikeMap = new Map(bikes.map((b) => [b.id, b]));
+  const sparePartMap = new Map(spareParts.map((sp) => [sp.id, sp]));
   const countMap = {};
   for (const row of commercialWishlistCounts) {
     countMap[row.target_id] = parseInt(row.wishlist_count, 10) || 0;
@@ -743,10 +911,15 @@ exports.getWishlist = async (userId, options = {}) => {
   for (const row of bikeWishlistCounts) {
     bikeCountMap[row.target_id] = parseInt(row.wishlist_count, 10) || 0;
   }
+  const sparePartCountMap = {};
+  for (const row of sparePartWishlistCounts) {
+    sparePartCountMap[row.target_id] = parseInt(row.wishlist_count, 10) || 0;
+  }
 
   const { transformCarImages } = require('./carService');
   const { transformCommercialVehicleImages } = require('./commercialVehicleService');
   const { transformBike } = require('./bikeService');
+  const { transformSparePart } = require('./sparePartService');
 
   const results = [];
   for (const entry of entries) {
@@ -770,6 +943,18 @@ exports.getWishlist = async (userId, options = {}) => {
         target_type: 'bike',
         target_id: bike.id,
         wishlist_count: bikeCountMap[bike.id] || 0,
+        wishlisted_at: entry.created_at,
+        isWishlist: true,
+        is_wishlist: true,
+      });
+    } else if (entry.target_type === 'spare_part') {
+      const sp = sparePartMap.get(entry.target_id);
+      if (!sp) continue;
+      results.push({
+        ...transformSparePart(sp, viewerUser),
+        target_type: 'spare_part',
+        target_id: sp.id,
+        wishlist_count: sparePartCountMap[sp.id] || 0,
         wishlisted_at: entry.created_at,
         isWishlist: true,
         is_wishlist: true,
@@ -867,6 +1052,32 @@ exports.getTargetWishlists = async (sellerId, targetId, targetType = 'car', { li
       number_plate: null,
       type: 'bike',
     };
+  } else if (type === 'spare_part') {
+    listing = await SparePart.findByPk(targetId, {
+      paranoid: false,
+      include: [{ model: CarType, as: 'vehicleType', attributes: ['id', 'name'] }],
+    });
+
+    if (!listing) {
+      const car = await Car.unscoped().findByPk(targetId, { attributes: ['id', 'user_id'] });
+      if (car) return exports.getTargetWishlists(sellerId, targetId, 'car', { limit, cursor });
+      const commercial = await CommercialVehicle.findByPk(targetId, { attributes: ['id', 'user_id'], paranoid: false });
+      if (commercial) return exports.getTargetWishlists(sellerId, targetId, 'commercial', { limit, cursor });
+      const bike = await Bike.findByPk(targetId, { attributes: ['id', 'user_id'], paranoid: false });
+      if (bike) return exports.getTargetWishlists(sellerId, targetId, 'bike', { limit, cursor });
+      throw new AppError('Spare part not found', 404);
+    }
+    if (listing.user_id !== sellerId) {
+      throw new AppError('You are not authorized to view these metrics', 403);
+    }
+    infoPayload = {
+      id: listing.id,
+      name: listing.title || 'Spare Part',
+      slug: listing.slug || null,
+      year: null,
+      number_plate: null,
+      type: 'spare_part',
+    };
   } else {
     listing = await Car.unscoped().findByPk(targetId, {
       include: [
@@ -876,7 +1087,6 @@ exports.getTargetWishlists = async (sellerId, targetId, targetType = 'car', { li
     });
 
     if (!listing) {
-      // Check if targetId is actually a commercial vehicle or bike (polymorphic fallback)
       const commercial = await CommercialVehicle.findByPk(targetId, { attributes: ['id', 'user_id'], paranoid: false });
       if (commercial) {
         return exports.getTargetWishlists(sellerId, targetId, 'commercial', { limit, cursor });
@@ -884,6 +1094,10 @@ exports.getTargetWishlists = async (sellerId, targetId, targetType = 'car', { li
       const bike = await Bike.findByPk(targetId, { attributes: ['id', 'user_id'], paranoid: false });
       if (bike) {
         return exports.getTargetWishlists(sellerId, targetId, 'bike', { limit, cursor });
+      }
+      const sp = await SparePart.findByPk(targetId, { attributes: ['id', 'user_id'], paranoid: false });
+      if (sp) {
+        return exports.getTargetWishlists(sellerId, targetId, 'spare_part', { limit, cursor });
       }
       throw new AppError('Car not found', 404);
     }
@@ -912,7 +1126,7 @@ exports.getTargetWishlists = async (sellerId, targetId, targetType = 'car', { li
   }
 
   const buildBaseWhere = () =>
-    (type === 'commercial' || type === 'bike')
+    (type === 'commercial' || type === 'bike' || type === 'spare_part')
       ? { target_type: type, target_id: targetId }
       : {
           [Op.or]: [
@@ -1019,4 +1233,8 @@ exports.getCommercialWishlists = async (sellerId, commercialId, options = {}) =>
  */
 exports.getBikeWishlists = async (sellerId, bikeId, options = {}) => {
   return exports.getTargetWishlists(sellerId, bikeId, 'bike', options);
+};
+
+exports.getSparePartWishlists = async (sellerId, sparePartId, options = {}) => {
+  return exports.getTargetWishlists(sellerId, sparePartId, 'spare_part', options);
 };

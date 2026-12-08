@@ -1,11 +1,12 @@
 // controllers/adminController.js
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
-const { User, Lead, Car, CommercialVehicle, Bike, Subscription, DealerProfile, CustomerProfile } = require('../models');
+const { User, Lead, Car, CommercialVehicle, Bike, SparePart, Subscription, DealerProfile, CustomerProfile } = require('../models');
 const { catchAsync, AppError } = require('../utils/errorHandler');
 const carService = require('../services/carService');
 const commercialVehicleService = require('../services/commercialVehicleService');
 const bikeService = require('../services/bikeService');
+const sparePartService = require('../services/sparePartService');
 const leadService = require('../services/leadService');
 const {
   normalizeAdminCategory,
@@ -115,6 +116,12 @@ exports.getTrafficStats = catchAsync(async (req, res) => {
         Bike.count({ where: { status: 'active', ...scooterWhere } }),
         buildEnquirySummary({ target_type: 'bike' }, scooterOnlyScope),
       ]);
+    } else if (category === 'spare_part') {
+      [totalListings, activeListings, enquiries] = await Promise.all([
+        SparePart.count(),
+        SparePart.count({ where: { status: 'active' } }),
+        buildEnquirySummary({ target_type: 'spare_part' }),
+      ]);
     }
 
     const listings = {
@@ -141,6 +148,7 @@ exports.getTrafficStats = catchAsync(async (req, res) => {
     commEnquiries,
     bikeEnquiries,
     scooterEnquiries,
+    sparePartEnquiries,
     totalCars,
     activeCars,
     totalComm,
@@ -149,12 +157,15 @@ exports.getTrafficStats = catchAsync(async (req, res) => {
     activeBikes,
     totalScooters,
     activeScooters,
+    totalSpareParts,
+    activeSpareParts,
   ] = await Promise.all([
     buildEnquirySummary(),
     buildEnquirySummary({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] }),
     buildEnquirySummary({ target_type: 'commercial' }),
     buildEnquirySummary({ target_type: 'bike' }, bikeOnlyScope),
     buildEnquirySummary({ target_type: 'bike' }, scooterOnlyScope),
+    buildEnquirySummary({ target_type: 'spare_part' }),
     Car.count(),
     Car.count({ where: { status: 'active' } }),
     CommercialVehicle.count(),
@@ -163,6 +174,8 @@ exports.getTrafficStats = catchAsync(async (req, res) => {
     Bike.count({ where: { status: 'active', ...(bikeOnlyScope || {}) } }),
     Bike.count({ where: scooterOnlyScope || {} }),
     Bike.count({ where: { status: 'active', ...(scooterOnlyScope || {}) } }),
+    SparePart.count(),
+    SparePart.count({ where: { status: 'active' } }),
   ]);
 
   const toStats = (total, active) => ({
@@ -175,6 +188,7 @@ exports.getTrafficStats = catchAsync(async (req, res) => {
   const commercialStats = toStats(totalComm, activeComm);
   const bikesStats = toStats(totalBikes, activeBikes);
   const scootersStats = toStats(totalScooters, activeScooters);
+  const sparePartsStats = toStats(totalSpareParts, activeSpareParts);
 
   res.json({
     success: true,
@@ -185,11 +199,13 @@ exports.getTrafficStats = catchAsync(async (req, res) => {
       commercial: commercialStats,
       bikes: bikesStats,
       scooters: scootersStats,
+      spare_parts: sparePartsStats,
       by_category: {
         cars: { listings: carsStats, enquiries: carEnquiries },
         commercial: { listings: commercialStats, enquiries: commEnquiries },
         bikes: { listings: bikesStats, enquiries: bikeEnquiries },
         scooters: { listings: scootersStats, enquiries: scooterEnquiries },
+        spare_parts: { listings: sparePartsStats, enquiries: sparePartEnquiries },
       },
     },
   });
@@ -235,6 +251,8 @@ exports.getDealers = catchAsync(async (req, res) => {
       andConditions.push(sequelize.literal("EXISTS (SELECT 1 FROM cars c WHERE c.user_id = `User`.`id` AND c.status != 'deleted' AND c.deleted_at IS NULL)"));
     } else if (category === 'commercial') {
       andConditions.push(sequelize.literal("EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.user_id = `User`.`id` AND cv.status != 'deleted' AND cv.deleted_at IS NULL)"));
+    } else if (category === 'spare_part') {
+      andConditions.push(sequelize.literal("EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.user_id = `User`.`id` AND sp.status != 'deleted' AND sp.deleted_at IS NULL)"));
     } else if (category === 'scooter' || category === 'bike') {
       scootyTypeIds = await getScooterTypeIds();
       const escapedIds = scootyTypeIds.map((id) => sequelize.escape(id)).join(',');
@@ -285,7 +303,7 @@ exports.getDealers = catchAsync(async (req, res) => {
     }
     const scootySet = new Set(scootyTypeIds);
 
-    const [carRows, commRows, bikeRows] = await Promise.all([
+    const [carRows, commRows, bikeRows, sparePartRows] = await Promise.all([
       (category === 'all' || category === 'car')
         ? Car.findAll({
             attributes: ['user_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
@@ -309,11 +327,19 @@ exports.getDealers = catchAsync(async (req, res) => {
             raw: true,
           })
         : Promise.resolve([]),
+      (category === 'all' || category === 'spare_part')
+        ? SparePart.findAll({
+            attributes: ['user_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+            where: { user_id: dealerIds, status: { [Op.ne]: 'deleted' } },
+            group: ['user_id'],
+            raw: true,
+          })
+        : Promise.resolve([]),
     ]);
 
     const countMap = {};
     dealerIds.forEach((id) => {
-      countMap[id] = { cars: 0, commercial: 0, bikes: 0, scooters: 0 };
+      countMap[id] = { cars: 0, commercial: 0, bikes: 0, scooters: 0, spare_parts: 0 };
     });
     carRows.forEach((r) => {
       if (countMap[r.user_id]) countMap[r.user_id].cars = parseInt(r.count, 10) || 0;
@@ -329,6 +355,9 @@ exports.getDealers = catchAsync(async (req, res) => {
         countMap[r.user_id].bikes += 1;
       }
     });
+    sparePartRows.forEach((r) => {
+      if (countMap[r.user_id]) countMap[r.user_id].spare_parts = parseInt(r.count, 10) || 0;
+    });
 
     dealersData = dealersData.map((d) => ({
       ...d,
@@ -336,7 +365,17 @@ exports.getDealers = catchAsync(async (req, res) => {
         ? countMap[d.id]
         : {
             category,
-            count: countMap[d.id][category === 'car' ? 'cars' : category === 'bike' ? 'bikes' : category === 'scooter' ? 'scooters' : 'commercial'],
+            count: countMap[d.id][
+              category === 'car'
+                ? 'cars'
+                : category === 'bike'
+                  ? 'bikes'
+                  : category === 'scooter'
+                    ? 'scooters'
+                    : category === 'spare_part'
+                      ? 'spare_parts'
+                      : 'commercial'
+            ],
           },
     }));
   }
@@ -435,7 +474,21 @@ exports.getDealerScooters = catchAsync(async (req, res) => {
   });
 });
 
-// GET /api/v1/admin/dealers/:dealerId/listings (?category=cars|commercial|bikes|scooters|all)
+// GET /api/v1/admin/dealers/:dealerId/spare-parts
+exports.getDealerSpareParts = catchAsync(async (req, res) => {
+  const { dealerId } = req.params;
+  await assertDealerExists(dealerId);
+  const result = await sparePartService.getSellerSpareParts(dealerId, req.query, req.user);
+  res.json({
+    status: 'success',
+    data: {
+      category: 'spare_part',
+      ...result,
+    },
+  });
+});
+
+// GET /api/v1/admin/dealers/:dealerId/listings (?category=cars|commercial|bikes|scooters|spare-parts|all)
 exports.getDealerListings = catchAsync(async (req, res) => {
   const { dealerId } = req.params;
   await assertDealerExists(dealerId);
@@ -469,12 +522,17 @@ exports.getDealerListings = catchAsync(async (req, res) => {
       data: { category: 'scooter', scooters: result.bikes, pagination: result.pagination },
     });
   }
+  if (category === 'spare_part') {
+    const result = await sparePartService.getSellerSpareParts(dealerId, req.query, req.user);
+    return res.json({ status: 'success', data: { category: 'spare_part', ...result } });
+  }
 
-  const [carRes, commercialRes, bikeRes, scooterRes] = await Promise.all([
+  const [carRes, commercialRes, bikeRes, scooterRes, sparePartRes] = await Promise.all([
     carService.getUserCars(dealerId, req.query),
     commercialVehicleService.getSellerCommercialVehicles(dealerId, req.query),
     bikeService.getSellerBikes(dealerId, req.query, req.user, { categorySlug: 'bike' }),
     bikeService.getSellerBikes(dealerId, req.query, req.user, { categorySlug: 'scooty' }),
+    sparePartService.getSellerSpareParts(dealerId, req.query, req.user),
   ]);
 
   res.json({
@@ -485,6 +543,7 @@ exports.getDealerListings = catchAsync(async (req, res) => {
       commercial: commercialRes.vehicles || [],
       bikes: bikeRes.bikes || [],
       scooters: scooterRes.bikes || [],
+      spare_parts: sparePartRes.spare_parts || [],
     },
   });
 });

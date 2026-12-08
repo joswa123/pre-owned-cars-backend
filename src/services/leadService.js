@@ -5,6 +5,8 @@ const {
   CommercialVehicleImage,
   Bike,
   BikeImage,
+  SparePart,
+  SparePartImage,
   CarType,
   User,
   Brand,
@@ -98,6 +100,18 @@ const leadBikeInclude = {
   ],
 };
 
+const leadSparePartInclude = {
+  model: SparePart.unscoped ? SparePart.unscoped() : SparePart,
+  as: 'sparePart',
+  required: false,
+  paranoid: false,
+  attributes: ['id', 'user_id', 'title', 'price', 'status', 'vehicle_type_id', 'vehicle_category', 'brand_name', 'condition', 'views_count'],
+  include: [
+    { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+    { model: SparePartImage, as: 'images', attributes: ['id', 'image_url', 'is_primary'] },
+  ],
+};
+
 const formatLead = (lead) => {
   if (!lead) return null;
   const json = typeof lead.toJSON === 'function' ? lead.toJSON() : { ...lead };
@@ -183,8 +197,38 @@ const formatLead = (lead) => {
     },
   } : null;
 
-  const isBike = json.target_type === 'bike' || (!carFormatted && !commercialFormatted && !!bikeFormatted);
-  const activeVehicle = isBike ? bikeFormatted : (isCommercial ? commercialFormatted : carFormatted);
+  const sparePart = json.sparePart;
+  const sparePartFormatted = sparePart ? {
+    id: sparePart.id,
+    user_id: sparePart.user_id || json.seller_id || null,
+    seller_id: sparePart.user_id || json.seller_id || null,
+    target_type: 'spare_part',
+    name: sparePart.title || sparePart.vehicleType?.name || 'Spare Part',
+    brand: sparePart.brand_name || null,
+    model: sparePart.vehicleType?.name || null,
+    variant: sparePart.vehicle_category || null,
+    year: null,
+    price: sparePart.price || null,
+    status: sparePart.status || null,
+    condition: sparePart.condition || null,
+    vehicle_category: sparePart.vehicle_category || 'all',
+    number_plate: null,
+    primary_image: sparePart.images?.find((i) => i.is_primary)?.image_url || sparePart.images?.[0]?.image_url || null,
+    metrics: {
+      views: sparePart.views_count || 0,
+      total_enquiries: json.target_type === 'spare_part' ? 1 : 0,
+      total_calls: 0,
+      total_whatsapp: 0,
+      total_messages: 0,
+      wishlist_count: 0,
+    },
+  } : null;
+
+  const isBike = json.target_type === 'bike' || (!carFormatted && !commercialFormatted && !sparePartFormatted && !!bikeFormatted);
+  const isSparePart = json.target_type === 'spare_part' || (!carFormatted && !commercialFormatted && !bikeFormatted && !!sparePartFormatted);
+  const activeVehicle = isSparePart
+    ? sparePartFormatted
+    : (isBike ? bikeFormatted : (isCommercial ? commercialFormatted : carFormatted));
 
   const unifiedVehicle = activeVehicle ? {
     id: activeVehicle.id,
@@ -207,8 +251,8 @@ const formatLead = (lead) => {
 
   return {
     id: json.id,
-    target_type: json.target_type || (isBike ? 'bike' : (isCommercial ? 'commercial' : 'car')),
-    target_id: json.target_id || (isBike ? bikeFormatted?.id : (isCommercial ? commercialFormatted?.id : carFormatted?.id)) || json.car_id,
+    target_type: json.target_type || (isSparePart ? 'spare_part' : (isBike ? 'bike' : (isCommercial ? 'commercial' : 'car'))),
+    target_id: json.target_id || (isSparePart ? sparePartFormatted?.id : (isBike ? bikeFormatted?.id : (isCommercial ? commercialFormatted?.id : carFormatted?.id))) || json.car_id,
     interaction_id: json.id,
     type: json.source || 'message',
     source: json.source || 'message',
@@ -242,6 +286,7 @@ const formatLead = (lead) => {
     car: carFormatted, // Keep legacy field for backward compatibility
     commercial: commercialFormatted,
     bike: bikeFormatted,
+    spare_part: sparePartFormatted,
     vehicle: unifiedVehicle,
     is_vehicle_deleted: !activeVehicle || activeVehicle.status === 'deleted' || activeVehicle.status === null,
   };
@@ -256,6 +301,7 @@ exports.getLeadById = async (leadId) => {
       leadCarInclude,
       leadCommercialInclude,
       leadBikeInclude,
+      leadSparePartInclude,
       {
         model: User,
         as: 'seller',
@@ -276,19 +322,35 @@ exports.getLeadById = async (leadId) => {
  * Create a new lead/enquiry
  */
 exports.createLead = async (userId, data) => {
-  const targetId = data.target_id || data.car_id || data.carId || data.commercial_id || data.commercialId;
+  const targetId = data.target_id || data.car_id || data.carId || data.commercial_id || data.commercialId || data.bike_id || data.bikeId || data.spare_part_id || data.sparePartId;
   if (!targetId) throw new AppError('target_id or car_id is required', 400);
 
-  let rawType = (data.target_type || (data.commercial_id || data.commercialId ? 'commercial' : (data.bike_id || data.bikeId ? 'bike' : null)))
-    ? String(data.target_type || (data.commercial_id || data.commercialId ? 'commercial' : 'bike')).toLowerCase()
+  let rawType = (data.target_type || (data.commercial_id || data.commercialId ? 'commercial' : (data.bike_id || data.bikeId ? 'bike' : (data.spare_part_id || data.sparePartId ? 'spare_part' : null))))
+    ? String(data.target_type || (data.commercial_id || data.commercialId ? 'commercial' : (data.bike_id || data.bikeId ? 'bike' : 'spare_part'))).toLowerCase()
     : null;
   let car = null;
   let commercialVehicle = null;
   let bike = null;
+  let sparePart = null;
   let sellerId = null;
   let targetType = rawType;
 
-  if (targetType === 'bike') {
+  if (targetType === 'spare_part') {
+    sparePart = await resolveTarget('spare_part', targetId);
+    if (!sparePart) {
+      car = await Car.findByPk(targetId);
+      if (car) targetType = 'car';
+      else {
+        commercialVehicle = await resolveTarget('commercial', targetId);
+        if (commercialVehicle) targetType = 'commercial';
+        else {
+          bike = await resolveTarget('bike', targetId);
+          if (bike) targetType = 'bike';
+          else throw new AppError('Spare part not found', 404);
+        }
+      }
+    }
+  } else if (targetType === 'bike') {
     bike = await resolveTarget('bike', targetId);
     if (!bike) {
       car = await Car.findByPk(targetId);
@@ -296,7 +358,11 @@ exports.createLead = async (userId, data) => {
       else {
         commercialVehicle = await resolveTarget('commercial', targetId);
         if (commercialVehicle) targetType = 'commercial';
-        else throw new AppError('Bike not found', 404);
+        else {
+          sparePart = await resolveTarget('spare_part', targetId);
+          if (sparePart) targetType = 'spare_part';
+          else throw new AppError('Bike not found', 404);
+        }
       }
     }
   } else if (targetType === 'commercial') {
@@ -308,7 +374,11 @@ exports.createLead = async (userId, data) => {
       } else {
         bike = await resolveTarget('bike', targetId);
         if (bike) targetType = 'bike';
-        else throw new AppError('Commercial vehicle not found', 404);
+        else {
+          sparePart = await resolveTarget('spare_part', targetId);
+          if (sparePart) targetType = 'spare_part';
+          else throw new AppError('Commercial vehicle not found', 404);
+        }
       }
     }
   } else if (targetType === 'car') {
@@ -320,7 +390,11 @@ exports.createLead = async (userId, data) => {
       } else {
         bike = await resolveTarget('bike', targetId);
         if (bike) targetType = 'bike';
-        else throw new AppError('Car not found', 404);
+        else {
+          sparePart = await resolveTarget('spare_part', targetId);
+          if (sparePart) targetType = 'spare_part';
+          else throw new AppError('Car not found', 404);
+        }
       }
     }
   } else {
@@ -336,13 +410,26 @@ exports.createLead = async (userId, data) => {
         if (bike) {
           targetType = 'bike';
         } else {
-          throw new AppError('Vehicle not found', 404);
+          sparePart = await resolveTarget('spare_part', targetId);
+          if (sparePart) {
+            targetType = 'spare_part';
+          } else {
+            throw new AppError('Vehicle not found', 404);
+          }
         }
       }
     }
   }
 
-  if (targetType === 'bike' && bike) {
+  if (targetType === 'spare_part' && sparePart) {
+    if (sparePart.status !== 'active') {
+      throw new AppError('Spare part is not available for enquiry', 400);
+    }
+    if (sparePart.user_id === userId) {
+      throw new AppError('Cannot enquire on your own spare part listing', 400);
+    }
+    sellerId = sparePart.user_id;
+  } else if (targetType === 'bike' && bike) {
     if (bike.status !== 'active') {
       throw new AppError('Bike is not available for enquiry', 400);
     }
@@ -405,6 +492,8 @@ exports.createLead = async (userId, data) => {
     await clearCachePattern(`car:leads:${commercialVehicle.id}:*`);
   } else if (targetType === 'bike' && bike) {
     await clearCachePattern(`car:leads:${bike.id}:*`);
+  } else if (targetType === 'spare_part' && sparePart) {
+    await clearCachePattern(`car:leads:${sparePart.id}:*`);
   }
   if (userId) {
     await clearCachePattern(`buyer:leads:${userId}:*`);
@@ -460,33 +549,39 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
   const carWhere = { user_id: sellerId };
   const commWhere = { user_id: sellerId };
   const bikeWhere = { user_id: sellerId };
+  const sparePartWhere = { user_id: sellerId };
   if (isOnlyDeleted) {
     carWhere.status = 'deleted';
     commWhere.status = 'deleted';
     bikeWhere.status = 'deleted';
+    sparePartWhere.status = 'deleted';
   } else if (isIncludeDeleted) {
     if (status && status !== 'all') {
       carWhere.status = status.toLowerCase();
       commWhere.status = status.toLowerCase();
       bikeWhere.status = status.toLowerCase();
+      sparePartWhere.status = status.toLowerCase();
     }
   } else {
     if (status && status !== 'all') {
       carWhere.status = status.toLowerCase();
       commWhere.status = status.toLowerCase();
       bikeWhere.status = status.toLowerCase();
+      sparePartWhere.status = status.toLowerCase();
     } else {
       carWhere.status = { [Op.ne]: 'deleted' };
       commWhere.status = { [Op.ne]: 'deleted' };
       bikeWhere.status = { [Op.ne]: 'deleted' };
+      sparePartWhere.status = { [Op.ne]: 'deleted' };
     }
   }
 
   const shouldFetchCars = !resolvedTarget || resolvedTarget === 'car';
   const shouldFetchCommercial = !resolvedTarget || resolvedTarget === 'commercial';
   const shouldFetchBikes = !resolvedTarget || resolvedTarget === 'bike';
+  const shouldFetchSpareParts = !resolvedTarget || resolvedTarget === 'spare_part';
 
-  const [cars, commercialVehicles, bikes] = await Promise.all([
+  const [cars, commercialVehicles, bikes, spareParts] = await Promise.all([
     shouldFetchCars
       ? Car.unscoped().findAll({
           where: carWhere,
@@ -561,6 +656,25 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
           ],
         })
       : Promise.resolve([]),
+    shouldFetchSpareParts
+      ? SparePart.unscoped().findAll({
+          where: sparePartWhere,
+          attributes: ['id', 'vehicle_type_id', 'title', 'price', 'status', 'views_count', 'created_at'],
+          include: [
+            { model: CarType, as: 'vehicleType', attributes: ['id', 'name'] },
+            {
+              model: SparePartImage,
+              as: 'images',
+              attributes: ['id', 'image_url', 'is_primary'],
+              required: false,
+            },
+          ],
+          order: [
+            ['created_at', 'DESC'],
+            ['id', 'DESC'],
+          ],
+        })
+      : Promise.resolve([]),
   ]);
 
   const unifiedList = [
@@ -601,6 +715,20 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
         id: json.id,
         target_type: 'bike',
         name: json.title || (nameParts.length > 0 ? nameParts.join(' ') : 'Bike'),
+        price: json.price,
+        number_plate: null,
+        status: json.status,
+        primary_image: json.images?.find((img) => img.is_primary)?.image_url || json.images?.[0]?.image_url || null,
+        stats: { views_count: json.views_count || 0 },
+        created_at: json.created_at,
+      };
+    }),
+    ...spareParts.map((sp) => {
+      const json = typeof sp.toJSON === 'function' ? sp.toJSON() : sp;
+      return {
+        id: json.id,
+        target_type: 'spare_part',
+        name: json.title || json.vehicleType?.name || 'Spare Part',
         price: json.price,
         number_plate: null,
         status: json.status,
@@ -766,6 +894,7 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
   let totalCarLeads = 0;
   let totalCommLeads = 0;
   let totalBikeLeads = 0;
+  let totalSparePartLeads = 0;
 
   formattedVehicles.forEach((v) => {
     const b = v.breakdown || {};
@@ -785,6 +914,8 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
       totalCommLeads += v.total_lead_count || 0;
     } else if (v.target_type === 'bike') {
       totalBikeLeads += v.total_lead_count || 0;
+    } else if (v.target_type === 'spare_part') {
+      totalSparePartLeads += v.total_lead_count || 0;
     } else {
       totalCarLeads += v.total_lead_count || 0;
     }
@@ -796,7 +927,7 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
         where: {
           seller_id: sellerId,
           [Op.and]: [
-            sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+            sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
           ],
         },
       });
@@ -826,6 +957,7 @@ exports.getLeadSummary = async (sellerId, { status = null, limit = 20, cursor = 
         car: totalCarLeads,
         commercial: totalCommLeads,
         bike: totalBikeLeads,
+        spare_part: totalSparePartLeads,
       },
       calls: totalCalls,
       whatsapp: totalWhatsapp,
@@ -868,6 +1000,7 @@ exports.getCarLeads = async (sellerId, carId, { limit = 20, cursor = null, sourc
 
   let commercial = null;
   let bike = null;
+  let sparePart = null;
   let targetType = 'car';
 
   if (!car) {
@@ -892,11 +1025,20 @@ exports.getCarLeads = async (sellerId, carId, { limit = 20, cursor = null, sourc
       });
       if (bike) {
         targetType = 'bike';
+      } else {
+        sparePart = await SparePart.findOne({
+          where: { id: carId, user_id: sellerId },
+          paranoid: false,
+          include: [{ model: CarType, as: 'vehicleType', attributes: ['id', 'name'] }],
+        });
+        if (sparePart) {
+          targetType = 'spare_part';
+        }
       }
     }
   }
 
-  if (!car && !commercial && !bike) {
+  if (!car && !commercial && !bike && !sparePart) {
     throw new AppError('Vehicle not found or you are not authorized to view these leads', 404);
   }
 
@@ -989,10 +1131,12 @@ exports.getCarLeads = async (sellerId, carId, { limit = 20, cursor = null, sourc
     ? ([car.brand?.name, car.carModel?.name].filter(Boolean).join(' ') || 'Pre-Owned Car')
     : (commercial
         ? ([commercial.brand?.name, commercial.vehicleType?.name, commercial.year].filter(Boolean).join(' ') || 'Commercial Vehicle')
-        : (bike.title || [bike.brand?.name, bike.bikeModel?.name, bike.year].filter(Boolean).join(' ') || 'Bike'));
+        : (bike
+            ? (bike.title || [bike.brand?.name, bike.bikeModel?.name, bike.year].filter(Boolean).join(' ') || 'Bike')
+            : (sparePart?.title || sparePart?.vehicleType?.name || 'Spare Part')));
 
   const vehicleInfo = {
-    id: car ? car.id : (commercial ? commercial.id : bike.id),
+    id: car ? car.id : (commercial ? commercial.id : (bike ? bike.id : sparePart.id)),
     target_type: targetType,
     name: vehicleName,
     number_plate: car?.number_plate || null,
@@ -1094,12 +1238,12 @@ exports.getSellerLeads = async (sellerId, filters = {}, page = 1, limit = 20) =>
   if (isOnlyDeleted) {
     where[Op.and] = where[Op.and] || [];
     where[Op.and].push(
-      sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+      sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
     );
   } else if (isExcludeDeleted) {
     where[Op.and] = where[Op.and] || [];
     where[Op.and].push(
-      sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+      sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND NOT EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
     );
   }
 
@@ -1111,6 +1255,7 @@ exports.getSellerLeads = async (sellerId, filters = {}, page = 1, limit = 20) =>
       leadCarInclude,
       leadCommercialInclude,
       leadBikeInclude,
+      leadSparePartInclude,
       {
         model: User,
         as: 'buyer',
@@ -1155,7 +1300,7 @@ exports.getSellerLeads = async (sellerId, filters = {}, page = 1, limit = 20) =>
       where: {
         seller_id: sellerId,
         [Op.and]: [
-          sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+          sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND NOT EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
         ],
       },
     }),
@@ -1163,7 +1308,7 @@ exports.getSellerLeads = async (sellerId, filters = {}, page = 1, limit = 20) =>
       where: {
         seller_id: sellerId,
         [Op.and]: [
-          sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+          sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
         ],
       },
     }),
@@ -1183,6 +1328,7 @@ exports.getSellerLeads = async (sellerId, filters = {}, page = 1, limit = 20) =>
       car: 0,
       commercial: 0,
       bike: 0,
+      spare_part: 0,
     },
   };
   sourceStats.forEach((r) => {
@@ -1279,12 +1425,12 @@ exports.getBuyerLeads = async (buyerId, filters = {}, page = 1, limit = 20) => {
   if (isOnlyDeleted) {
     where[Op.and] = where[Op.and] || [];
     where[Op.and].push(
-      sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+      sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
     );
   } else if (isExcludeDeleted) {
     where[Op.and] = where[Op.and] || [];
     where[Op.and].push(
-      sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+      sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND NOT EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
     );
   }
 
@@ -1296,6 +1442,7 @@ exports.getBuyerLeads = async (buyerId, filters = {}, page = 1, limit = 20) => {
       leadCarInclude,
       leadCommercialInclude,
       leadBikeInclude,
+      leadSparePartInclude,
       {
         model: User,
         as: 'seller',
@@ -1339,7 +1486,7 @@ exports.getBuyerLeads = async (buyerId, filters = {}, page = 1, limit = 20) => {
       where: {
         buyer_id: buyerId,
         [Op.and]: [
-          sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+          sequelize.literal("((Lead.target_type = 'commercial' AND NOT EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND NOT EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND NOT EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND NOT EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
         ],
       },
     }),
@@ -1347,7 +1494,7 @@ exports.getBuyerLeads = async (buyerId, filters = {}, page = 1, limit = 20) => {
       where: {
         buyer_id: buyerId,
         [Op.and]: [
-          sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
+          sequelize.literal("((Lead.target_type = 'commercial' AND EXISTS (SELECT 1 FROM commercial_vehicles cv WHERE cv.id = Lead.target_id AND (cv.status = 'deleted' OR cv.deleted_at IS NOT NULL))) OR (Lead.target_type = 'bike' AND EXISTS (SELECT 1 FROM bikes b WHERE b.id = Lead.target_id AND (b.status = 'deleted' OR b.deleted_at IS NOT NULL))) OR (Lead.target_type = 'spare_part' AND EXISTS (SELECT 1 FROM spare_parts sp WHERE sp.id = Lead.target_id AND (sp.status = 'deleted' OR sp.deleted_at IS NOT NULL))) OR (COALESCE(Lead.target_type, 'car') = 'car' AND EXISTS (SELECT 1 FROM cars c WHERE c.id = COALESCE(Lead.car_id, Lead.target_id) AND (c.status = 'deleted' OR c.deleted_at IS NOT NULL))))")
         ],
       },
     }),
@@ -1367,6 +1514,7 @@ exports.getBuyerLeads = async (buyerId, filters = {}, page = 1, limit = 20) => {
       car: 0,
       commercial: 0,
       bike: 0,
+      spare_part: 0,
     },
   };
   sourceStats.forEach((r) => {
@@ -1499,8 +1647,8 @@ exports.getAllLeadsForAdmin = async (filters = {}) => {
   let bikeInclude = leadBikeInclude;
 
   if (category && category !== 'all') {
-    if (category === 'commercial') {
-      where.target_type = 'commercial';
+    if (category === 'commercial' || category === 'spare_part') {
+      where.target_type = category;
     } else if (category === 'car') {
       andConditions.push({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] });
     } else if (category === 'scooter' || category === 'bike') {
@@ -1553,6 +1701,7 @@ exports.getAllLeadsForAdmin = async (filters = {}) => {
     leadCarInclude,
     leadCommercialInclude,
     bikeInclude,
+    leadSparePartInclude,
     {
       model: User,
       as: 'seller',

@@ -18,6 +18,7 @@ router.get('/:id', requirementController.getRequirement);
 router.get('/:id/match-cars', requirementController.matchCars);
 router.get('/:id/match-vehicles', requirementController.matchCars);
 router.get('/:id/match-bikes', requirementController.matchCars);
+router.get('/:id/match-spare-parts', requirementController.matchCars);
 router.put('/:id', validate(updateRequirementSchema), requirementController.updateRequirement);
 router.patch('/:id', validate(updateRequirementSchema), requirementController.updateRequirement);
 router.patch('/:id/status', validate(updateRequirementStatusSchema), requirementController.updateRequirementStatus);

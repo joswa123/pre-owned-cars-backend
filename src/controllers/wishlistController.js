@@ -22,6 +22,8 @@ const resolveWriteTarget = (req) => {
     merged.commercialId ||
     merged.bike_id ||
     merged.bikeId ||
+    merged.spare_part_id ||
+    merged.sparePartId ||
     merged.id;
 
   let targetType = merged.target_type || merged.targetType;
@@ -30,6 +32,8 @@ const resolveWriteTarget = (req) => {
       targetType = 'commercial';
     } else if (merged.bikeId || merged.bike_id || req.params?.bikeId) {
       targetType = 'bike';
+    } else if (merged.sparePartId || merged.spare_part_id || req.params?.sparePartId) {
+      targetType = 'spare_part';
     } else if (merged.car_id || merged.carId || req.params?.carId) {
       targetType = 'car';
     }
@@ -68,13 +72,15 @@ const handleGetTargetWishlists = (targetType, paramKey) =>
     const query = validateRequestPart(targetWishlistsQuerySchema, req.query || {}, res);
     if (!query) return;
 
-    const targetId = req.params[paramKey] || req.params.id || req.params.carId || req.params.commercialId || req.params.bikeId;
+    const targetId = req.params[paramKey] || req.params.id || req.params.carId || req.params.commercialId || req.params.bikeId || req.params.sparePartId;
     const serviceMethod =
       targetType === 'commercial'
         ? wishlistService.getCommercialWishlists
         : (targetType === 'bike'
             ? wishlistService.getBikeWishlists
-            : wishlistService.getCarWishlists);
+            : (targetType === 'spare_part'
+                ? wishlistService.getSparePartWishlists
+                : wishlistService.getCarWishlists));
 
     const result = await serviceMethod(req.user.id, targetId, {
       limit: query.limit,
@@ -131,6 +137,8 @@ exports.removeFromWishlist = catchAsync(async (req, res) => {
     value.commercialId ||
     value.bike_id ||
     value.bikeId ||
+    value.spare_part_id ||
+    value.sparePartId ||
     value.id;
   let finalTargetType = value.target_type || value.targetType;
   if (!finalTargetType) {
@@ -138,6 +146,8 @@ exports.removeFromWishlist = catchAsync(async (req, res) => {
       finalTargetType = 'commercial';
     } else if (value.bikeId || value.bike_id || req.params?.bikeId) {
       finalTargetType = 'bike';
+    } else if (value.sparePartId || value.spare_part_id || req.params?.sparePartId) {
+      finalTargetType = 'spare_part';
     } else if (value.carId || value.car_id || req.params?.carId) {
       finalTargetType = 'car';
     }
@@ -184,3 +194,5 @@ exports.getCommercialWishlists = handleGetTargetWishlists('commercial', 'commerc
  * GET /api/v1/wishlist/bike/:bikeId
  */
 exports.getBikeWishlists = handleGetTargetWishlists('bike', 'bikeId');
+
+exports.getSparePartWishlists = handleGetTargetWishlists('spare_part', 'sparePartId');

@@ -18,6 +18,9 @@ const normalizeAdminCategory = (raw) => {
   }
   if (['bike', 'bikes', 'two-wheeler', 'two_wheeler', 'twowheeler'].includes(lower)) return 'bike';
   if (['scooter', 'scooters', 'scooty'].includes(lower)) return 'scooter';
+  if (['spare_part', 'spare_parts', 'spare-part', 'spare-parts', 'sparepart', 'spareparts'].includes(lower)) {
+    return 'spare_part';
+  }
   return null;
 };
 

@@ -8,7 +8,7 @@ const Requirement = sequelize.define('Requirement', {
     primaryKey: true,
   },
   target_type: {
-    type: DataTypes.ENUM('car', 'commercial', 'bike'),
+    type: DataTypes.ENUM('car', 'commercial', 'bike', 'spare_part'),
     allowNull: false,
     defaultValue: 'car',
   },
@@ -20,7 +20,7 @@ const Requirement = sequelize.define('Requirement', {
   },
   brand_id: {
     type: DataTypes.UUID,
-    allowNull: false,
+    allowNull: true,
     references: { model: 'brands', key: 'id' },
     onDelete: 'RESTRICT',
   },
@@ -35,6 +35,11 @@ const Requirement = sequelize.define('Requirement', {
     allowNull: true,
     references: { model: 'car_types', key: 'id' },
     onDelete: 'SET NULL',
+  },
+  vehicle_category: {
+    type: DataTypes.ENUM('all', 'car', 'bike', 'scooty', 'commercial'),
+    allowNull: true,
+    defaultValue: null,
   },
   year: {
     type: DataTypes.INTEGER,

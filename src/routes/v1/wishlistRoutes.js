@@ -15,6 +15,8 @@ router.get('/commercial/:commercialId', wishlistController.getCommercialWishlist
 router.get('/commercial/:id', wishlistController.getCommercialWishlists);
 router.get('/bike/:bikeId', wishlistController.getBikeWishlists);
 router.get('/bike/:id', wishlistController.getBikeWishlists);
+router.get('/spare-part/:sparePartId', wishlistController.getSparePartWishlists);
+router.get('/spare-part/:id', wishlistController.getSparePartWishlists);
 router.get('/vehicle/:id', wishlistController.getCarWishlists);
 router.post('/', validate(wishlistWriteSchema), wishlistController.addToWishlist);
 router.post('/toggle', validate(wishlistWriteSchema), wishlistController.toggleWishlist);
@@ -22,6 +24,8 @@ router.delete('/commercial/:commercialId', wishlistController.removeFromWishlist
 router.delete('/commercial/:id', wishlistController.removeFromWishlist);
 router.delete('/bike/:bikeId', wishlistController.removeFromWishlist);
 router.delete('/bike/:id', wishlistController.removeFromWishlist);
+router.delete('/spare-part/:sparePartId', wishlistController.removeFromWishlist);
+router.delete('/spare-part/:id', wishlistController.removeFromWishlist);
 router.delete('/car/:carId', wishlistController.removeFromWishlist);
 router.delete('/car/:id', wishlistController.removeFromWishlist);
 router.delete('/:id', wishlistController.removeFromWishlist);

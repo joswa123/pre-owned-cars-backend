@@ -55,8 +55,8 @@ Common HTTP Status Codes:
 ## 2. Admin API Endpoints Summary
 
 > **Category Isolation Rule:** All vehicle-facing Admin endpoints work in **two modes**:
-> 1. **Overall mode** (`/admin/traffic`, `/admin/dealers`, `/admin/enquiries`, `/admin/requirements`, `/admin/reports`, `/admin/listings/pending`): returns platform-wide totals/lists or accepts `?category=cars|commercial|bikes|scooters` (plus `all`).
-> 2. **Category-specific mode**: dedicated endpoints like `/admin/cars`, `/admin/commercial`, `/admin/bikes`, `/admin/scooters`, `/admin/dealers/:dealerId/bikes`, `/admin/enquiries/cars`, etc. return **strictly that category's records only** (`bike` never includes `scooter`, and `scooter` never includes `bike`).
+> 1. **Overall mode** (`/admin/traffic`, `/admin/dealers`, `/admin/enquiries`, `/admin/requirements`, `/admin/reports`, `/admin/listings/pending`): returns platform-wide totals/lists or accepts `?category=cars|commercial|bikes|scooters|spare-parts` (plus `all`).
+> 2. **Category-specific mode**: dedicated endpoints like `/admin/cars`, `/admin/commercial`, `/admin/bikes`, `/admin/scooters`, `/admin/spare-parts`, `/admin/dealers/:dealerId/bikes`, `/admin/enquiries/cars`, etc. return **strictly that category's records only** (`bike` never includes `scooter`, `scooter` never includes `bike`, and `spare-parts` are isolated to `spare_parts`).
 
 ### 2.1 Overall & Cross-Category Admin Endpoints
 
@@ -84,12 +84,12 @@ Common HTTP Status Codes:
 
 ### 2.2 Category-Specific Endpoints (Strictly Isolated)
 
-Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, or **`scooters`** *(alias: `scooty`)*:
+Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, **`scooters`** *(alias: `scooty`)*, or **`spare-parts`** *(alias: `spare_part`)*:
 
 | Domain | Endpoints | Isolated Scope |
 | :--- | :--- | :--- |
 | **Traffic** | `GET /admin/traffic/{category}` | Returns ONLY `{category}` counts + enquiries |
-| **Dealer Inventory** | `GET /admin/dealers/:dealerId/cars`<br>`GET /admin/dealers/:dealerId/commercial`<br>`GET /admin/dealers/:dealerId/bikes`<br>`GET /admin/dealers/:dealerId/scooters` *(`/scooty`)* | Returns ONLY that dealer's vehicles in that category |
+| **Dealer Inventory** | `GET /admin/dealers/:dealerId/cars`<br>`GET /admin/dealers/:dealerId/commercial`<br>`GET /admin/dealers/:dealerId/bikes`<br>`GET /admin/dealers/:dealerId/scooters` *(`/scooty`)*<br>`GET /admin/dealers/:dealerId/spare-parts` | Returns ONLY that dealer's listings in that category |
 | **Enquiries / Leads** | `GET /admin/enquiries/{category}` | Returns ONLY leads belonging to that category |
 | **Requirements** | `GET /admin/requirements/{category}` | Returns ONLY buyer requirements for that category |
 | **Pending Moderation** | `GET /admin/listings/pending/{category}` | Returns ONLY pending listings in that category |
@@ -103,6 +103,7 @@ Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, or **`scoot
 | **Commercial** | `GET /admin/commercial`, `GET /admin/commercial/:id`, `POST /admin/commercial`, `PUT/PATCH /admin/commercial/:id`, `PATCH /admin/commercial/:id/sell`, `DELETE /admin/commercial/:id` | Commercial vehicles only |
 | **Bikes** | `GET /admin/bikes`, `GET /admin/bikes/:id`, `POST /admin/bikes`, `PUT/PATCH /admin/bikes/:id`, `PATCH /admin/bikes/:id/sell`, `DELETE /admin/bikes/:id` | Bikes / motorcycles only (`404` for scooter IDs) |
 | **Scooters** | `GET /admin/scooters`, `GET /admin/scooters/:id`, `POST /admin/scooters`, `PUT/PATCH /admin/scooters/:id`, `PATCH /admin/scooters/:id/sell`, `DELETE /admin/scooters/:id` *(and `/admin/scooty/*` aliases)* | Scooty category only (`404` for bike IDs) |
+| **Spare Parts** | `GET /admin/spare-parts`, `GET /admin/spare-parts/:id`, `POST /admin/spare-parts`, `PUT/PATCH /admin/spare-parts/:id`, `PATCH /admin/spare-parts/:id/sell`, `DELETE /admin/spare-parts/:id` | Spare parts only (`Wheels & Tyres`, `Audio & Other Accessories`, `Other Spare Parts`) |
 
 ### 2.4 Taxonomy, Config, Banners & Highlights (Admin Routes)
 
@@ -295,7 +296,8 @@ Returns single dealer profile with complete dealership info.
 - `GET /api/v1/admin/dealers/:dealerId/commercial` → `{ category: "commercial", vehicles: [...], pagination: {...} }`
 - `GET /api/v1/admin/dealers/:dealerId/bikes` → `{ category: "bike", bikes: [...], pagination: {...} }` *(motorcycles only)*
 - `GET /api/v1/admin/dealers/:dealerId/scooters` *(alias `/scooty`)* → `{ category: "scooter", scooters: [...], bikes: [...], pagination: {...} }` *(scooters only)*
-- `GET /api/v1/admin/dealers/:dealerId/listings?category=all|cars|commercial|bikes|scooters` → Returns only the requested category, or `{ category: "all", cars, commercial, bikes, scooters }` when `all`.
+- `GET /api/v1/admin/dealers/:dealerId/spare-parts` → `{ category: "spare_part", spare_parts: [...], pagination: {...} }` *(spare parts only)*
+- `GET /api/v1/admin/dealers/:dealerId/listings?category=all|cars|commercial|bikes|scooters|spare-parts` → Returns only the requested category, or `{ category: "all", cars, commercial, bikes, scooters, spare_parts }` when `all`.
 
 ---
 

@@ -1,4 +1,4 @@
-const { Car, Lead, Requirement, CommercialVehicle, Bike, Category, CarType } = require('../models');
+const { Car, Lead, Requirement, CommercialVehicle, Bike, SparePart, Category, CarType } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
@@ -33,6 +33,13 @@ const CATEGORY_REGISTRY = {
     getModel: () => (Bike.unscoped ? Bike.unscoped() : Bike),
     leadIncludeAs: 'bike',
     aliases: ['bike', 'bikes', 'two-wheeler', 'two_wheeler', 'twowheeler'],
+  },
+  spare_part: {
+    key: 'spare_part',
+    inventoryKey: 'spare_parts',
+    getModel: () => (SparePart.unscoped ? SparePart.unscoped() : SparePart),
+    leadIncludeAs: 'sparePart',
+    aliases: ['spare_part', 'spare_parts', 'spare-part', 'spare-parts', 'sparepart', 'spareparts'],
   },
 };
 
@@ -615,6 +622,7 @@ exports.getDashboardSummary = async (userId, role, options = {}) => {
       cars: sellerInventory.cars,
       commercial: sellerInventory.commercial,
       bikes: sellerInventory.bikes,
+      spare_parts: sellerInventory.spare_parts,
       vehicles: sellerInventory.vehicles,
       leads: sellerLeadsReceived,
       requirements: buyerRequirements,

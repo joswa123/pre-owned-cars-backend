@@ -184,6 +184,8 @@ app.use('/api/v1/scooters', require('./routes/v1/scooterRoutes'));
 app.use('/api/scooters', require('./routes/v1/scooterRoutes'));
 app.use('/api/v1/scooty', require('./routes/v1/scooterRoutes'));
 app.use('/api/scooty', require('./routes/v1/scooterRoutes'));
+app.use('/api/v1/spare-parts', require('./routes/v1/sparePartRoutes'));
+app.use('/api/spare-parts', require('./routes/v1/sparePartRoutes'));
 app.use('/api/v1/search', require('./routes/v1/searchRoutes'));
 app.use('/api/search', require('./routes/v1/searchRoutes'));
 // Apply 5m cache for location metadata

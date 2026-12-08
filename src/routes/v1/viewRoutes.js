@@ -7,6 +7,10 @@ const viewController = require('../../controllers/viewController');
 router.get('/car/:carId', protect, viewController.getCarViews);
 router.get('/commercial/:id', protect, viewController.getCommercialViews);
 router.get('/commercial/:carId', protect, viewController.getCommercialViews);
+router.get('/bike/:id', protect, viewController.getBikeViews);
+router.get('/bike/:bikeId', protect, viewController.getBikeViews);
+router.get('/spare-part/:id', protect, viewController.getSparePartViews);
+router.get('/spare-part/:sparePartId', protect, viewController.getSparePartViews);
 router.get('/vehicle/:id', protect, viewController.getCarViews);
 router.get('/vehicle/:carId', protect, viewController.getCarViews);
 

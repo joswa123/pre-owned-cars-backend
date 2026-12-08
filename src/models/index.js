@@ -35,6 +35,8 @@ const CommercialVehicle = require('./CommercialVehicle');
 const CommercialVehicleImage = require('./CommercialVehicleImage');
 const Bike = require('./Bike');
 const BikeImage = require('./BikeImage');
+const SparePart = require('./SparePart');
+const SparePartImage = require('./SparePartImage');
 
 // ==========================================
 // USER & PROFILE RELATIONSHIPS (1-to-1)
@@ -424,6 +426,87 @@ Notification.belongsTo(Bike, {
   as: 'bike',
 });
 
+// ==========================================
+// SPARE PARTS ASSOCIATIONS
+// ==========================================
+User.hasMany(SparePart, { foreignKey: 'user_id', as: 'spareParts' });
+User.hasMany(SparePart, { foreignKey: 'user_id', as: 'postedSpareParts' });
+SparePart.belongsTo(User, { foreignKey: 'user_id', as: 'seller' });
+
+SparePart.belongsTo(CarType, { foreignKey: 'vehicle_type_id', as: 'vehicleType' });
+CarType.hasMany(SparePart, { foreignKey: 'vehicle_type_id', as: 'spareParts' });
+
+SparePart.belongsTo(State, { foreignKey: 'state_id', as: 'state' });
+SparePart.belongsTo(District, { foreignKey: 'district_id', as: 'district' });
+SparePart.belongsTo(City, { foreignKey: 'city_id', as: 'city' });
+
+SparePart.belongsTo(User, { foreignKey: 'approved_by', as: 'approver' });
+
+SparePart.hasMany(SparePartImage, {
+  foreignKey: 'spare_part_id',
+  as: 'images',
+  onDelete: 'CASCADE',
+});
+SparePartImage.belongsTo(SparePart, {
+  foreignKey: 'spare_part_id',
+  as: 'sparePart',
+});
+
+SparePart.hasMany(Wishlist, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'wishlists',
+});
+
+SparePart.hasMany(Lead, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'leads',
+});
+Lead.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+SparePart.hasMany(CarReport, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'reports',
+});
+CarReport.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+SparePart.hasMany(View, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'views',
+});
+View.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+SparePart.hasMany(Notification, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'notifications',
+});
+Notification.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
 const models = {
   User,
   CustomerProfile,
@@ -462,6 +545,8 @@ const models = {
   CommercialVehicleImage,
   Bike,
   BikeImage,
+  SparePart,
+  SparePartImage,
 };
 
 // Polyfill for Sequelize v3 compatibility where modern code expects findByPk

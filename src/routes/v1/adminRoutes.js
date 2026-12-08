@@ -8,6 +8,7 @@ const carController = require('../../controllers/carController');
 const commercialVehicleController = require('../../controllers/commercialVehicleController');
 const bikeController = require('../../controllers/bikeController');
 const scooterController = require('../../controllers/scooterController');
+const sparePartController = require('../../controllers/sparePartController');
 const carReportController = require('../../controllers/carReportController');
 const reportReasonController = require('../../controllers/reportReasonController');
 const validate = require('../../middlewares/validate');
@@ -15,6 +16,7 @@ const {
   carMediaUpload,
   commercialMediaUpload,
   bikeMediaUpload,
+  sparePartMediaUpload,
 } = require('../../middlewares/upload');
 const { createCarSchema, updateCarSchema } = require('../../validations/carValidation');
 const {
@@ -22,6 +24,7 @@ const {
   updateCommercialVehicleSchema,
 } = require('../../validations/commercialValidation');
 const { createBikeSchema, updateBikeSchema } = require('../../validations/bikeValidation');
+const { createSparePartSchema, updateSparePartSchema } = require('../../validations/sparePartValidation');
 const { updateCarReportStatusSchema } = require('../../validations/carReportValidation');
 const {
   createReportReasonSchema,
@@ -54,6 +57,10 @@ const CATEGORY_SEGMENTS = [
   { segment: 'scooters', category: 'scooter' },
   { segment: 'scooter', category: 'scooter' },
   { segment: 'scooty', category: 'scooter' },
+  { segment: 'spare-parts', category: 'spare_part' },
+  { segment: 'spare-part', category: 'spare_part' },
+  { segment: 'spare_parts', category: 'spare_part' },
+  { segment: 'spare_part', category: 'spare_part' },
 ];
 
 // ── Traffic & Stats (Overall & Category-Specific) ─────────────────────────────
@@ -83,6 +90,7 @@ router.get('/dealers/:dealerId/commercial', adminController.getDealerCommercial)
 router.get('/dealers/:dealerId/bikes', adminController.getDealerBikes);
 router.get('/dealers/:dealerId/scooters', adminController.getDealerScooters);
 router.get('/dealers/:dealerId/scooty', adminController.getDealerScooters);
+router.get('/dealers/:dealerId/spare-parts', adminController.getDealerSpareParts);
 router.get('/dealers/:dealerId/listings', adminController.getDealerListings);
 
 // ── Users Approval Flow ───────────────────────────────────────────────────────
@@ -250,6 +258,42 @@ for (const prefix of ['/scooters', '/scooty']) {
   router.patch(`${prefix}/:id/sell`, scooterController.markAsSold);
   router.delete(`${prefix}/:id`, scooterController.deleteScooter);
 }
+
+// ── Admin Spare Parts CRUD (Spare Parts Only) ─────────────────────────────────
+router.get('/spare-parts', sparePartController.getSpareParts);
+router.get('/spare-parts/:id', sparePartController.getSparePartById);
+router.post(
+  '/spare-parts',
+  (req, res, next) => {
+    req.sparePartId = req.body?.spare_part_id || crypto.randomUUID();
+    next();
+  },
+  sparePartMediaUpload,
+  validate(createSparePartSchema),
+  sparePartController.createSparePart
+);
+router.put(
+  '/spare-parts/:id',
+  (req, res, next) => {
+    req.sparePartId = req.params.id;
+    next();
+  },
+  sparePartMediaUpload,
+  validate(updateSparePartSchema),
+  sparePartController.updateSparePart
+);
+router.patch(
+  '/spare-parts/:id',
+  (req, res, next) => {
+    req.sparePartId = req.params.id;
+    next();
+  },
+  sparePartMediaUpload,
+  validate(updateSparePartSchema),
+  sparePartController.updateSparePart
+);
+router.patch('/spare-parts/:id/sell', sparePartController.markAsSold);
+router.delete('/spare-parts/:id', sparePartController.deleteSparePart);
 
 // ── Subscriptions & Payments (future) ─────────────────────────────────────────
 router.get('/subscriptions', adminController.getSubscriptions);

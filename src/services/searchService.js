@@ -1,5 +1,6 @@
 const carService = require('./carService');
 const commercialVehicleService = require('./commercialVehicleService');
+const sparePartService = require('./sparePartService');
 
 /**
  * Unified Global Search across Car and Commercial Vehicle listings
@@ -83,11 +84,40 @@ exports.globalSearch = async (query = {}, userId = null, userRole = null) => {
     };
   }
 
+  if (normalizedType === 'spare_part' || normalizedType === 'spare-parts' || normalizedType === 'spare_parts') {
+    const spResult = await sparePartService.getSpareParts(
+      commonFilters,
+      parsedPage,
+      parsedLimit,
+      sort_by,
+      sort_order,
+      userId,
+      userRole
+    );
+    const results = (spResult.spare_parts || []).map((sp) => ({
+      ...sp,
+      target_type: 'spare_part',
+      target_id: sp.id,
+    }));
+
+    return {
+      total: spResult.pagination?.total || results.length,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: spResult.pagination?.totalPages || 1,
+      target_type: 'spare_part',
+      results,
+      spare_parts: results,
+      vehicles: results,
+    };
+  }
+
   // target_type === 'all'
-  // Fetch from both sources
-  const [carResult, commResult] = await Promise.all([
+  // Fetch across active verticals
+  const [carResult, commResult, spResult] = await Promise.all([
     carService.getCars(commonFilters, 1, 100, sort_by, sort_order, userId, userRole).catch(() => ({ total: 0, cars: [] })),
     commercialVehicleService.getCommercialVehicles(commonFilters, 1, 100, sort_by, sort_order, userId, userRole).catch(() => ({ total: 0, vehicles: [] })),
+    sparePartService.getSpareParts(commonFilters, 1, 100, sort_by, sort_order, userId, userRole).catch(() => ({ spare_parts: [] })),
   ]);
 
   const cars = (carResult.cars || []).map((c) => ({
@@ -102,7 +132,13 @@ exports.globalSearch = async (query = {}, userId = null, userRole = null) => {
     target_id: v.id,
   }));
 
-  const allCombined = [...cars, ...comms];
+  const spareParts = (spResult.spare_parts || []).map((sp) => ({
+    ...sp,
+    target_type: 'spare_part',
+    target_id: sp.id,
+  }));
+
+  const allCombined = [...cars, ...comms, ...spareParts];
 
   // Sort combined results
   const isAsc = String(sort_order).toUpperCase() === 'ASC';

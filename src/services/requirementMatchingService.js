@@ -1,4 +1,4 @@
-const { Requirement, Notification, Car, CommercialVehicle, Brand, Model, CarType, User } = require('../models');
+const { Requirement, Notification, Car, CommercialVehicle, SparePart, Brand, Model, CarType, User } = require('../models');
 const { Op } = require('sequelize');
 const pushNotificationService = require('./pushNotificationService');
 const { parseTransmissionList } = require('./requirementService');
@@ -271,5 +271,139 @@ exports.matchRequirementsForCommercialVehicle = async (commercialVehicleId) => {
     }
   } catch (error) {
     console.error('[Matching Service] Error matching commercial requirements:', error);
+  }
+};
+
+const STOP_WORDS = new Set(['need', 'want', 'looking', 'for', 'the', 'and', 'with', 'any', 'buy', 'spare', 'part', 'parts', 'item']);
+
+/**
+ * Matches active buying requirements against a newly created or updated spare part listing.
+ * Matches on vehicle_type_id (part type), vehicle_category, price range, optional condition, and description/title keywords.
+ *
+ * @param {string} sparePartId - The ID of the listed spare part
+ */
+exports.matchRequirementsForSparePart = async (sparePartId) => {
+  try {
+    const part = await SparePart.findByPk(sparePartId, {
+      include: [{ model: CarType, as: 'vehicleType' }],
+    });
+
+    if (!part) {
+      console.warn(`[Matching Service] Spare part not found with ID: ${sparePartId}`);
+      return;
+    }
+
+    if (part.status !== 'active') return;
+
+    const whereConditions = {
+      target_type: 'spare_part',
+      status: 'active',
+      expiry_date: { [Op.gt]: new Date() },
+      user_id: { [Op.ne]: part.user_id },
+      [Op.and]: [
+        {
+          [Op.or]: [
+            { vehicle_type_id: null },
+            { vehicle_type_id: part.vehicle_type_id },
+          ],
+        },
+        {
+          [Op.or]: [
+            { min_price: null },
+            { min_price: { [Op.lte]: part.price } },
+          ],
+        },
+        {
+          [Op.or]: [
+            { max_price: null },
+            { max_price: { [Op.gte]: part.price } },
+          ],
+        },
+      ],
+    };
+
+    if (part.vehicle_category && part.vehicle_category !== 'all') {
+      whereConditions[Op.and].push({
+        [Op.or]: [
+          { vehicle_category: null },
+          { vehicle_category: 'all' },
+          { vehicle_category: part.vehicle_category },
+        ],
+      });
+    }
+
+    const requirements = await Requirement.findAll({ where: whereConditions });
+    if (!requirements.length) return;
+
+    const partHaystack = [
+      part.title,
+      part.description,
+      part.brand_name,
+      part.condition,
+      part.vehicleType?.name,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    for (const req of requirements) {
+      // Optional condition check stored in body_type ('new' | 'used')
+      if (req.body_type && ['new', 'used'].includes(req.body_type.toLowerCase())) {
+        if (part.condition && part.condition.toLowerCase() !== req.body_type.toLowerCase()) {
+          continue;
+        }
+      }
+
+      // Keyword match against title + description
+      if (req.description && req.description.trim() !== '') {
+        const keywords = req.description
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+        if (keywords.length > 0 && !keywords.some((kw) => partHaystack.includes(kw))) {
+          continue;
+        }
+      }
+
+      const existingNotification = await Notification.findOne({
+        where: {
+          user_id: req.user_id,
+          target_type: 'spare_part',
+          target_id: part.id,
+          type: 'requirement_match',
+        },
+      });
+
+      if (!existingNotification) {
+        const typeLabel = part.vehicleType?.name || 'Spare Part';
+        const message = `A new spare part matching your requirement "${part.title}" (${typeLabel}) has been listed at ₹${part.price}.`;
+
+        await Notification.create({
+          user_id: req.user_id,
+          requirement_id: req.id,
+          car_id: null,
+          target_type: 'spare_part',
+          target_id: part.id,
+          type: 'requirement_match',
+          message,
+        });
+
+        await pushNotificationService.sendPushToUser(
+          req.user_id,
+          'New Spare Part Match! 🔧',
+          message,
+          {
+            sparePartId: part.id,
+            target_id: part.id,
+            target_type: 'spare_part',
+            requirementId: req.id,
+            type: 'requirement_match',
+          }
+        ).catch(() => {});
+      }
+    }
+  } catch (error) {
+    console.error('[Matching Service] Error matching spare part requirements:', error);
   }
 };

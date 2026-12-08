@@ -34,3 +34,29 @@ exports.getCommercialViews = catchAsync(async (req, res) => {
     data: result,
   });
 });
+
+exports.getBikeViews = catchAsync(async (req, res) => {
+  const sellerId = req.user.id;
+  const bikeId = req.params.id || req.params.bikeId || req.params.carId;
+  const { limit = 20, cursor } = req.query;
+
+  const result = await viewService.getBikeViews(sellerId, bikeId, { limit, cursor });
+
+  res.status(200).json({
+    status: 'success',
+    data: result,
+  });
+});
+
+exports.getSparePartViews = catchAsync(async (req, res) => {
+  const sellerId = req.user.id;
+  const sparePartId = req.params.id || req.params.sparePartId || req.params.carId;
+  const { limit = 20, cursor } = req.query;
+
+  const result = await viewService.getSparePartViews(sellerId, sparePartId, { limit, cursor });
+
+  res.status(200).json({
+    status: 'success',
+    data: result,
+  });
+});

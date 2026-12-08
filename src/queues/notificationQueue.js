@@ -1,12 +1,15 @@
 const Queue = require('bull');
-const { matchRequirementsForCar, matchRequirementsForCommercialVehicle } = require('../services/requirementMatchingService');
+const { matchRequirementsForCar, matchRequirementsForCommercialVehicle, matchRequirementsForSparePart } = require('../services/requirementMatchingService');
 
 // In local dev or test, if Redis is down or has exceeded free quota, allow disabling Bull to prevent lockup
 if (process.env.DISABLE_BULL_IN_DEV === 'true' || process.env.NODE_ENV === 'test') {
   module.exports = {
     add: async (data) => {
       try {
-        if (data.commercialVehicleId) {
+        if (data.sparePartId) {
+          console.log(`[Notification Queue Mock] Running matching synchronously for sparePartId: ${data.sparePartId}`);
+          await matchRequirementsForSparePart(data.sparePartId);
+        } else if (data.commercialVehicleId) {
           console.log(`[Notification Queue Mock] Running matching synchronously for commercialVehicleId: ${data.commercialVehicleId}`);
           await matchRequirementsForCommercialVehicle(data.commercialVehicleId);
         } else if (data.carId) {
@@ -42,8 +45,12 @@ if (process.env.DISABLE_BULL_IN_DEV === 'true' || process.env.NODE_ENV === 'test
 
   // Process the jobs
   notificationQueue.process(async (job) => {
-    const { carId, commercialVehicleId } = job.data;
-    if (commercialVehicleId) {
+    const { carId, commercialVehicleId, sparePartId } = job.data;
+    if (sparePartId) {
+      console.log(`[Notification Queue] Processing spare part matching for sparePartId: ${sparePartId}`);
+      await matchRequirementsForSparePart(sparePartId);
+      console.log(`[Notification Queue] Finished processing for sparePartId: ${sparePartId}`);
+    } else if (commercialVehicleId) {
       console.log(`[Notification Queue] Processing commercial vehicle matching for commercialVehicleId: ${commercialVehicleId}`);
       await matchRequirementsForCommercialVehicle(commercialVehicleId);
       console.log(`[Notification Queue] Finished processing for commercialVehicleId: ${commercialVehicleId}`);
