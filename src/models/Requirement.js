@@ -24,6 +24,11 @@ const Requirement = sequelize.define('Requirement', {
     references: { model: 'brands', key: 'id' },
     onDelete: 'RESTRICT',
   },
+  brand_name: {
+    type: DataTypes.STRING(100),
+    allowNull: true,
+    defaultValue: null,
+  },
   model_id: {
     type: DataTypes.UUID,
     allowNull: true,

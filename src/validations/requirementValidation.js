@@ -9,6 +9,7 @@ const idSchema = Joi.alternatives().try(
 const createRequirementSchema = Joi.object({
   target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part').optional().default('car'),
   brand_id: idSchema.optional().allow(null, ''),
+  brand_name: Joi.string().trim().max(100).optional().allow(null, ''),
   brandName: Joi.string().trim().max(100).optional().allow(null, ''),
   brand: Joi.string().trim().max(100).optional().allow(null, ''),
 
@@ -106,9 +107,12 @@ const createRequirementSchema = Joi.object({
         value.type_id ||
         value.vehicle_category ||
         value.vehicleCategory ||
+        value.brand_name ||
+        value.brandName ||
+        value.brand ||
         value.description;
       if (!hasPartSignal) {
-        return helpers.message('part_type, vehicle_type_id, or description is required for spare_part requirements');
+        return helpers.message('part_type, vehicle_type_id, brand_name, or description is required for spare_part requirements');
       }
     } else {
       // Car target
@@ -167,6 +171,7 @@ const updateRequirementStatusSchema = Joi.object({
 const updateRequirementSchema = Joi.object({
   target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part').optional(),
   brand_id: idSchema.optional().allow(null, ''),
+  brand_name: Joi.string().trim().max(100).optional().allow(null, ''),
   brandName: Joi.string().trim().max(100).optional().allow(null, ''),
   brand: Joi.string().trim().max(100).optional().allow(null, ''),
 

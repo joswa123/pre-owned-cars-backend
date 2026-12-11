@@ -317,7 +317,8 @@ Returned by `GET /api/v1/spare-parts/types` *(aliases: `/api/v1/spare-parts/part
   * `GET /api/v1/views/spare-part/:id` *(seller owner analytics)*
 
 ### 10.3 Buyer Requirements & Real-Time Matching (`/api/v1/requirements`)
-* **`brand_id` is OPTIONAL** for `target_type: 'spare_part'` requirements (requires at least `part_type`, `vehicle_type_id`, `vehicle_category`, or `description`).
+* **`brand_id` is OPTIONAL** for `target_type: 'spare_part'` requirements (requires at least `part_type`, `vehicle_type_id`, `vehicle_category`, `brand_name`, or `description`).
+* **`brand_name` *(aliases: `brandName`, `brand`)*:** Optional free-text brand string (up to 100 chars, e.g. `Michelin`, `MRF`, `Sony`) stored on `requirements.brand_name` and matched against `spare_parts.brand_name` / `title` / `description`.
 * **Create Requirement (`POST /api/v1/requirements`):**
 ```json
 {
@@ -325,6 +326,7 @@ Returned by `GET /api/v1/spare-parts/types` *(aliases: `/api/v1/spare-parts/part
   "part_type": "wheels-and-tyres",
   "vehicle_type_id": "d870555f-3a61-4c56-b0ca-63769f421e18",
   "vehicle_category": "car",
+  "brand_name": "Michelin",
   "condition": "used",
   "max_price": 25000,
   "purchase_plan_days": 30,
@@ -332,7 +334,7 @@ Returned by `GET /api/v1/spare-parts/types` *(aliases: `/api/v1/spare-parts/part
 }
 ```
 * **Find Matching Spare Parts:** `GET /api/v1/requirements/:id/match-spare-parts` *(alias `/match-cars`, `/match-vehicles`)*
-* **Automatic Push & DB Notification:** Creating/updating a spare part triggers `requirementMatchingService.matchRequirementsForSparePart(sparePartId)`, matching `part_type`, `vehicle_type_id`, `vehicle_category`, `min_price`/`max_price`, optional `condition`, and keywords in `title`/`description`/`brand_name`.
+* **Automatic Push & DB Notification:** Creating/updating a spare part triggers `requirementMatchingService.matchRequirementsForSparePart(sparePartId)`, matching `part_type`, `vehicle_type_id`, `vehicle_category`, `brand_name`, `min_price`/`max_price`, optional `condition`, and keywords in `title`/`description`/`brand_name`.
 
 ### 10.4 Reports, Global Search & Seller Dashboard
 * **Report Listing:** `POST /api/v1/car-reports` *(or `/api/v1/reports`)* with `{ "target_type": "spare_part", "target_id": "<sparePartId>", "reason": "...", "description": "..." }`

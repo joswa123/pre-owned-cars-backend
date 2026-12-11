@@ -92,7 +92,7 @@ function formatRequirement(reqInstance) {
   return {
     ...json,
     target_type: targetType,
-    brand_name: json.brand?.name || null,
+    brand_name: json.brand?.name || json.brand_name || null,
     model_name: json.carModel?.name || null,
     vehicle_type_name: json.vehicleType?.name || null,
     part_type_name: partTypeName,
@@ -101,7 +101,7 @@ function formatRequirement(reqInstance) {
       : (targetType === 'bike'
           ? [json.brand?.name, json.carModel?.name || json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Bike Requirement'
           : (targetType === 'spare_part'
-              ? [partTypeName, json.vehicleType?.name, json.vehicle_category && json.vehicle_category !== 'all' ? `(${json.vehicle_category})` : null, json.description].filter(Boolean).join(' ') || 'Spare Part Requirement'
+              ? [json.brand?.name || json.brand_name, partTypeName, json.vehicleType?.name, json.vehicle_category && json.vehicle_category !== 'all' ? `(${json.vehicle_category})` : null, json.description].filter(Boolean).join(' ') || 'Spare Part Requirement'
               : [json.brand?.name, json.carModel?.name, json.year].filter(Boolean).join(' ') || 'Car Requirement')),
   };
 }
@@ -316,10 +316,14 @@ exports.createRequirement = async (userId, data) => {
     const rawVcat = data.vehicle_category || data.vehicleCategory;
     const normalizedVcat = rawVcat ? normalizeVehicleCategory(rawVcat) : derivedVcat;
 
+    const rawBrandName = data.brand_name ?? data.brandName ?? data.brand;
+    const normalizedBrandName = rawBrandName && String(rawBrandName).trim() !== '' ? String(rawBrandName).trim() : null;
+
     const requirement = await Requirement.create({
       target_type: 'spare_part',
       user_id: userId,
       brand_id: null,
+      brand_name: normalizedBrandName,
       model_id: null,
       vehicle_type_id: vehicleTypeId,
       part_type: resolvedPartType,
@@ -552,10 +556,10 @@ exports.updateRequirement = async (requirementId, userId, data) => {
     const targetType = (data.target_type || requirement.target_type || 'car').toLowerCase();
     const updateData = {};
 
-    // 1. Resolve Brand
+    // 1. Resolve Brand (car/bike/commercial use Brand UUID FK; spare_part uses free-text brand_name)
     let resolvedBrandId = requirement.brand_id;
     const brandInput = data.brand_id || data.brandName || data.brand;
-    if (brandInput) {
+    if (targetType !== 'spare_part' && brandInput) {
       if (isUuid(brandInput) || !isNaN(brandInput)) {
         resolvedBrandId = await resolveBrandId(brandInput, transaction);
       }
@@ -670,6 +674,10 @@ exports.updateRequirement = async (requirementId, userId, data) => {
       if (data.vehicle_category !== undefined || data.vehicleCategory !== undefined) {
         const rawVc = data.vehicle_category ?? data.vehicleCategory;
         updateData.vehicle_category = rawVc ? normalizeVehicleCategory(rawVc) : null;
+      }
+      if (data.brand_name !== undefined || data.brandName !== undefined || data.brand !== undefined) {
+        const rawBn = data.brand_name ?? data.brandName ?? data.brand;
+        updateData.brand_name = rawBn && String(rawBn).trim() !== '' ? String(rawBn).trim() : null;
       }
       if (data.condition !== undefined) {
         updateData.body_type = data.condition ? String(data.condition).trim().toLowerCase() : null;
@@ -1089,6 +1097,7 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
     const spFilters = {};
     if (requirement.part_type) spFilters.part_type = requirement.part_type;
     if (requirement.vehicle_type_id) spFilters.vehicle_type_id = requirement.vehicle_type_id;
+    if (requirement.brand_name) spFilters.brand_name = requirement.brand_name;
     if (requirement.vehicle_category && requirement.vehicle_category !== 'all') {
       spFilters.vehicle_category = requirement.vehicle_category;
       spFilters.include_universal = true;

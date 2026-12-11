@@ -193,6 +193,15 @@ async function runMigration() {
     console.log('✅ Added requirements.part_type column.');
   }
 
+  const [reqBnCols] = await sequelize.query("SHOW COLUMNS FROM requirements LIKE 'brand_name'");
+  if (!reqBnCols || reqBnCols.length === 0) {
+    await sequelize.query(`
+      ALTER TABLE requirements
+      ADD COLUMN brand_name VARCHAR(100) NULL DEFAULT NULL AFTER brand_id;
+    `);
+    console.log('✅ Added requirements.brand_name column.');
+  }
+
   // 5. Replace old spare-parts CarType rows with Cars, Bikes, Scooty, Commercial under Spare parts category
   const tx = await sequelize.transaction();
   try {

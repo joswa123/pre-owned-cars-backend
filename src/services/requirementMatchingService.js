@@ -279,7 +279,7 @@ const { PART_TYPE_LABELS } = require('../validations/sparePartValidation');
 
 /**
  * Matches active buying requirements against a newly created or updated spare part listing.
- * Matches on part_type, vehicle_type_id, vehicle_category, price range, optional condition, and description/title keywords.
+ * Matches on part_type, vehicle_type_id, vehicle_category, brand_name, price range, optional condition, and description/title keywords.
  *
  * @param {string} sparePartId - The ID of the listed spare part
  */
@@ -361,6 +361,18 @@ exports.matchRequirementsForSparePart = async (sparePartId) => {
       .toLowerCase();
 
     for (const req of requirements) {
+      // Optional brand_name check (case-insensitive partial match against listing brand_name, title, or description)
+      if (req.brand_name && req.brand_name.trim() !== '') {
+        const reqBrand = req.brand_name.trim().toLowerCase();
+        const brandMatch =
+          (part.brand_name && part.brand_name.toLowerCase().includes(reqBrand)) ||
+          (part.title && part.title.toLowerCase().includes(reqBrand)) ||
+          (part.description && part.description.toLowerCase().includes(reqBrand));
+        if (!brandMatch) {
+          continue;
+        }
+      }
+
       // Optional condition check stored in body_type ('new' | 'used')
       if (req.body_type && ['new', 'used'].includes(req.body_type.toLowerCase())) {
         if (part.condition && part.condition.toLowerCase() !== req.body_type.toLowerCase()) {

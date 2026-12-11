@@ -387,7 +387,7 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
       expect(spLeadsDrillRes.body.data.target_type).toBe('spare_part');
     });
 
-    it('Requirements without brand_id match existing spare parts and trigger notifications for new matching listings', async () => {
+    it('Requirements without brand_id support brand_name, match existing spare parts, and trigger notifications for new matching listings', async () => {
       const reqCreateRes = await request(app)
         .post('/api/v1/requirements')
         .set('Authorization', `Bearer ${buyerToken}`)
@@ -396,6 +396,7 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
           part_type: 'wheels-and-tyres',
           vehicle_type_id: carsCategoryType.id,
           vehicle_category: 'car',
+          brand_name: 'Michelin',
           max_price: 25000,
           purchase_plan_days: 30,
           description: 'Need used 15-inch tyres',
@@ -404,6 +405,7 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
       expect(reqCreateRes.status).toBe(201);
       expect(reqCreateRes.body.data.target_type).toBe('spare_part');
       expect(reqCreateRes.body.data.brand_id).toBeNull();
+      expect(reqCreateRes.body.data.brand_name).toBe('Michelin');
       expect(reqCreateRes.body.data.part_type).toBe('wheels-and-tyres');
       expect(reqCreateRes.body.data.vehicle_type_id).toBe(carsCategoryType.id);
       createdReqId = reqCreateRes.body.data.id;
@@ -413,6 +415,16 @@ describe('Spare Parts End-to-End & Polymorphic Sync API', () => {
         .set('Authorization', `Bearer ${buyerToken}`);
       expect(matchRes.status).toBe(200);
       expect(matchRes.body.data.spare_parts.map((p) => p.id)).toContain(carWheelPartId);
+
+      // Update requirement brand_name to MRF and verify update + notification matching
+      const reqUpdateRes = await request(app)
+        .put(`/api/v1/requirements/${createdReqId}`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({
+          brand_name: 'MRF',
+        });
+      expect(reqUpdateRes.status).toBe(200);
+      expect(reqUpdateRes.body.data.brand_name).toBe('MRF');
 
       // Post a new matching spare part to trigger synchronous notification matching
       const newMatchRes = await request(app)
