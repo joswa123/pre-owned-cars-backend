@@ -41,7 +41,7 @@ exports.getLeadSummary = catchAsync(async (req, res) => {
  * Get drill-down leads timeline for a specific car or commercial vehicle
  */
 exports.getCarLeads = catchAsync(async (req, res) => {
-  const carId = req.params.carId || req.params.id || req.params.commercialId || req.params.bikeId || req.params.sparePartId;
+  const carId = req.params.carId || req.params.id || req.params.commercialId || req.params.bikeId || req.params.sparePartId || req.params.bicycleId;
   const { limit = 20, cursor = null, source = null } = req.query;
   const sellerId = req.user.id;
 

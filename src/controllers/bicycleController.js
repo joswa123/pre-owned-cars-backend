@@ -198,6 +198,23 @@ exports.recordView = catchAsync(async (req, res) => {
   res.status(200).json({ status: 'success', message: 'View recorded successfully.', data: result });
 });
 
+exports.enquire = catchAsync(async (req, res) => {
+  const bicycle = await bicycleService.getBicycleById(req.params.id, req.user || null);
+  const leadService = require('../services/leadService');
+  const source = req.body.source || (['call', 'whatsapp', 'message'].includes(req.body.type) ? req.body.type : 'message');
+  const lead = await leadService.createLead(req.user.id, {
+    ...req.body,
+    target_id: bicycle.id,
+    target_type: 'bicycle',
+    source,
+  });
+  res.status(201).json({
+    status: 'success',
+    message: `${source} enquiry recorded successfully.`,
+    data: lead,
+  });
+});
+
 exports.getBicycleBrands = catchAsync(async (req, res) => {
   const brands = await bicycleService.getBicycleBrandsWithCounts({
     ...req.query,

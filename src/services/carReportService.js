@@ -8,6 +8,8 @@ const {
   BikeImage,
   SparePart,
   SparePartImage,
+  Bicycle,
+  BicycleImage,
   CarType,
   User,
   Brand,
@@ -67,6 +69,18 @@ const sparePartInclude = {
   ],
 };
 
+const bicycleInclude = {
+  model: Bicycle,
+  as: 'bicycle',
+  attributes: ['id', 'title', 'price', 'status', 'brand_id', 'brand_name', 'vehicle_type_id', 'condition', 'views_count'],
+  required: false,
+  include: [
+    { model: Brand, as: 'brand', attributes: ['id', 'name', 'slug'] },
+    { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+    { model: BicycleImage, as: 'images', attributes: ['id', 'image_url', 'is_primary'] },
+  ],
+};
+
 /**
  * Submit a report for a car listing (authenticated / registered users only)
  */
@@ -107,6 +121,12 @@ exports.createReport = async (reporterUser, data) => {
       throw new AppError('Spare part listing not found.', 404);
     }
     dealerId = sparePart.user_id;
+  } else if (targetType === 'bicycle') {
+    const bicycle = await resolveTarget('bicycle', targetId);
+    if (!bicycle) {
+      throw new AppError('Bicycle listing not found.', 404);
+    }
+    dealerId = bicycle.user_id;
   } else {
     car = await Car.findByPk(targetId);
     if (!car) {
@@ -147,6 +167,7 @@ exports.createReport = async (reporterUser, data) => {
       commercialInclude,
       bikeInclude,
       sparePartInclude,
+      bicycleInclude,
       {
         model: User,
         as: 'dealer',
@@ -174,7 +195,7 @@ exports.getReports = async (query = {}) => {
   if (category && category !== 'all') {
     if (category === 'car') {
       andConditions.push({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] });
-    } else if (category === 'commercial' || category === 'spare_part') {
+    } else if (category === 'commercial' || category === 'spare_part' || category === 'bicycle') {
       where.target_type = category;
     } else if (category === 'bike' || category === 'scooter') {
       where.target_type = 'bike';
@@ -218,6 +239,7 @@ exports.getReports = async (query = {}) => {
     ...(category === 'commercial' || !category || category === 'all' ? [commercialInclude] : []),
     ...(category === 'bike' || category === 'scooter' || !category || category === 'all' ? [activeBikeInclude] : []),
     ...(category === 'spare_part' || !category || category === 'all' ? [sparePartInclude] : []),
+    ...(category === 'bicycle' || !category || category === 'all' ? [bicycleInclude] : []),
     {
       model: User,
       as: 'dealer',
@@ -261,7 +283,7 @@ exports.getUnreadCount = async (query = {}) => {
   if (category && category !== 'all') {
     if (category === 'car') {
       where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
-    } else if (category === 'commercial' || category === 'spare_part') {
+    } else if (category === 'commercial' || category === 'spare_part' || category === 'bicycle') {
       where.target_type = category;
     } else if (category === 'bike' || category === 'scooter') {
       where.target_type = 'bike';
@@ -289,6 +311,7 @@ exports.getReportById = async (reportId) => {
       commercialInclude,
       bikeInclude,
       sparePartInclude,
+      bicycleInclude,
       {
         model: User,
         as: 'dealer',

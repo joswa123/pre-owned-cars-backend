@@ -81,9 +81,11 @@ router.get('/:id/recommended', optionalAuth, bicycleController.getRecommended);
 
 router.get('/:id', optionalAuth, bicycleController.getBicycleById);
 
-// ─── Record View ────────────────────────────────────────────────
+// ─── Record View & Direct Enquiries ────────────────────────────
 router.get('/:id/view', optionalAuth, bicycleController.recordView);
 router.post('/:id/view', optionalAuth, bicycleController.recordView);
+router.post('/:id/enquire', protect, bicycleController.enquire);
+router.post('/:id/interact', protect, bicycleController.enquire);
 
 // ─── Update Bicycle Listing ─────────────────────────────────────
 router.patch(

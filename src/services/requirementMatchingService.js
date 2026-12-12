@@ -1,4 +1,4 @@
-const { Requirement, Notification, Car, CommercialVehicle, SparePart, Brand, Model, CarType, User } = require('../models');
+const { Requirement, Notification, Car, CommercialVehicle, SparePart, Bicycle, Brand, Model, CarType, User } = require('../models');
 const { Op } = require('sequelize');
 const pushNotificationService = require('./pushNotificationService');
 const { parseTransmissionList } = require('./requirementService');
@@ -431,5 +431,141 @@ exports.matchRequirementsForSparePart = async (sparePartId) => {
     }
   } catch (error) {
     console.error('[Matching Service] Error matching spare part requirements:', error);
+  }
+};
+
+/**
+ * Matches active buying requirements against a newly created or updated bicycle listing.
+ * Matches on brand_id / brand_name, price range, optional condition, and description/title keywords.
+ *
+ * @param {string} bicycleId - The ID of the listed bicycle
+ */
+exports.matchRequirementsForBicycle = async (bicycleId) => {
+  try {
+    const bicycle = await Bicycle.findByPk(bicycleId, {
+      include: [{ model: Brand, as: 'brand' }],
+    });
+
+    if (!bicycle) {
+      console.warn(`[Matching Service] Bicycle not found with ID: ${bicycleId}`);
+      return [];
+    }
+
+    if (bicycle.status !== 'active') return [];
+
+    const whereConditions = {
+      target_type: 'bicycle',
+      status: 'active',
+      expiry_date: { [Op.gt]: new Date() },
+      user_id: { [Op.ne]: bicycle.user_id },
+      [Op.and]: [
+        {
+          [Op.or]: [
+            { brand_id: null },
+            { brand_id: bicycle.brand_id },
+          ],
+        },
+        {
+          [Op.or]: [
+            { min_price: null },
+            { min_price: { [Op.lte]: bicycle.price } },
+          ],
+        },
+        {
+          [Op.or]: [
+            { max_price: null },
+            { max_price: { [Op.gte]: bicycle.price } },
+          ],
+        },
+      ],
+    };
+
+    const requirements = await Requirement.findAll({ where: whereConditions });
+    if (!requirements.length) return [];
+
+    const bicycleHaystack = [
+      bicycle.title,
+      bicycle.description,
+      bicycle.brand?.name,
+      bicycle.brand_name,
+      bicycle.condition,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    const matchedUsers = [];
+
+    for (const req of requirements) {
+      if (req.brand_name && req.brand_name.trim() !== '' && !req.brand_id) {
+        const reqBrand = req.brand_name.trim().toLowerCase();
+        const brandMatch =
+          (bicycle.brand?.name && bicycle.brand.name.toLowerCase().includes(reqBrand)) ||
+          (bicycle.brand_name && bicycle.brand_name.toLowerCase().includes(reqBrand)) ||
+          (bicycle.title && bicycle.title.toLowerCase().includes(reqBrand));
+        if (!brandMatch) continue;
+      }
+
+      if (req.body_type && ['new', 'used'].includes(req.body_type.toLowerCase())) {
+        if (bicycle.condition && bicycle.condition.toLowerCase() !== req.body_type.toLowerCase()) {
+          continue;
+        }
+      }
+
+      if (req.description && req.description.trim() !== '') {
+        const keywords = req.description
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+        if (keywords.length > 0 && !keywords.some((kw) => bicycleHaystack.includes(kw))) {
+          continue;
+        }
+      }
+
+      const existingNotification = await Notification.findOne({
+        where: {
+          user_id: req.user_id,
+          target_type: 'bicycle',
+          target_id: bicycle.id,
+          type: 'requirement_match',
+        },
+      });
+
+      if (!existingNotification) {
+        const brandLabel = bicycle.brand?.name || bicycle.brand_name || 'Bicycle';
+        const message = `A new ${brandLabel} bicycle matching your requirement "${bicycle.title}" has been listed at ₹${bicycle.price}.`;
+
+        await Notification.create({
+          user_id: req.user_id,
+          requirement_id: req.id,
+          car_id: null,
+          target_type: 'bicycle',
+          target_id: bicycle.id,
+          type: 'requirement_match',
+          message,
+        });
+
+        await pushNotificationService.sendPushToUser(
+          req.user_id,
+          'New Bicycle Match! 🚲',
+          message,
+          {
+            bicycleId: bicycle.id,
+            target_id: bicycle.id,
+            target_type: 'bicycle',
+            requirementId: req.id,
+            type: 'requirement_match',
+          }
+        ).catch(() => {});
+
+        matchedUsers.push(req.user_id);
+      }
+    }
+
+    return matchedUsers;
+  } catch (error) {
+    console.error('[Matching Service] Error matching bicycle requirements:', error);
+    return [];
   }
 };

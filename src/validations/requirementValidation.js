@@ -7,14 +7,14 @@ const idSchema = Joi.alternatives().try(
 );
 
 const createRequirementSchema = Joi.object({
-  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part').optional().default('car'),
+  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part', 'bicycle').optional().default('car'),
   brand_id: idSchema.optional().allow(null, ''),
   brand_name: Joi.string().trim().max(100).optional().allow(null, ''),
   brandName: Joi.string().trim().max(100).optional().allow(null, ''),
   brand: Joi.string().trim().max(100).optional().allow(null, ''),
 
   // Car-specific fields
-  model_id: idSchema.optional(),
+  model_id: idSchema.optional().allow(null, ''),
   modelName: Joi.string().trim().max(100).optional(),
   model: Joi.string().trim().max(100).optional(),
   body_type: Joi.string().trim().max(50).optional().allow(null, ''),
@@ -114,6 +114,25 @@ const createRequirementSchema = Joi.object({
       if (!hasPartSignal) {
         return helpers.message('part_type, vehicle_type_id, brand_name, or description is required for spare_part requirements');
       }
+    } else if (targetType === 'bicycle') {
+      // Safeguard #2: Explicitly ignore/nullify model_id, year, and vehicle_type_id for bicycle requirements
+      value.model_id = null;
+      delete value.modelName;
+      delete value.model;
+      value.year = null;
+      value.vehicle_type_id = null;
+      delete value.vehicleTypeName;
+      delete value.vehicle_type;
+
+      const hasBicycleSignal =
+        value.brand_id ||
+        value.brandName ||
+        value.brand ||
+        value.brand_name ||
+        value.description;
+      if (!hasBicycleSignal) {
+        return helpers.message('brand_id (or brand_name) or description is required for bicycle requirements');
+      }
     } else {
       // Car target
       const hasBrand = value.brand_id || value.brandName || value.brand;
@@ -169,13 +188,13 @@ const updateRequirementStatusSchema = Joi.object({
 }).unknown(true);
 
 const updateRequirementSchema = Joi.object({
-  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part').optional(),
+  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part', 'bicycle').optional(),
   brand_id: idSchema.optional().allow(null, ''),
   brand_name: Joi.string().trim().max(100).optional().allow(null, ''),
   brandName: Joi.string().trim().max(100).optional().allow(null, ''),
   brand: Joi.string().trim().max(100).optional().allow(null, ''),
 
-  model_id: idSchema.optional(),
+  model_id: idSchema.optional().allow(null, ''),
   modelName: Joi.string().trim().max(100).optional(),
   model: Joi.string().trim().max(100).optional(),
 
@@ -248,16 +267,25 @@ const updateRequirementSchema = Joi.object({
         return helpers.message('min_km cannot be greater than max_km');
       }
     }
+    if (String(value.target_type || '').toLowerCase() === 'bicycle') {
+      value.model_id = null;
+      delete value.modelName;
+      delete value.model;
+      value.year = null;
+      value.vehicle_type_id = null;
+      delete value.vehicleTypeName;
+      delete value.vehicle_type;
+    }
     return value;
   })
   .unknown(true);
 
 const queryRequirementSchema = Joi.object({
   status: Joi.string().valid('active', 'expired', 'inactive', 'bought', 'sold', 'deleted', 'all').optional(),
-  target_type: Joi.string().trim().lowercase().valid('car', 'cars', 'commercial', 'commercials', 'bike', 'bikes', 'spare_part', 'spare_parts', 'spare-parts', 'all').optional(),
+  target_type: Joi.string().trim().lowercase().valid('car', 'cars', 'commercial', 'commercials', 'bike', 'bikes', 'spare_part', 'spare_parts', 'spare-parts', 'bicycle', 'bicycles', 'all').optional(),
   brand_id: idSchema.optional(),
   vehicle_type_id: idSchema.optional(),
-  model_id: idSchema.optional(),
+  model_id: idSchema.optional().allow(null, ''),
   page: Joi.number().integer().min(1).optional().default(1),
   limit: Joi.number().integer().min(1).max(100).optional().default(20),
   start_date: Joi.date().iso().optional(),

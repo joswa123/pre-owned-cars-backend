@@ -7,6 +7,8 @@ const {
   BikeImage,
   SparePart,
   SparePartImage,
+  Bicycle,
+  BicycleImage,
   User,
   Brand,
   CarType,
@@ -20,6 +22,7 @@ const { transformCommercialVehicleImages } = require('./commercialVehicleService
 const { transformCarImages } = require('./carService');
 const { transformBike } = require('./bikeService');
 const { transformSparePart } = require('./sparePartService');
+const { transformBicycle } = require('./bicycleService');
 const { normalizeAdminCategory, getScooterTypeIds, buildBikeCategoryScopeCondition } = require('../utils/adminCategoryHelper');
 
 /**
@@ -132,11 +135,35 @@ exports.listPending = async ({ targetType = 'all', category = null, page = 1, li
       target_type: 'spare_part',
       target_id: sp.id,
     }));
+  } else if (normalizedScope === 'bicycle') {
+    const { count, rows } = await Bicycle.findAndCountAll({
+      where: {
+        approved_at: null,
+        status: { [Op.ne]: 'deleted' },
+      },
+      include: [
+        { model: BicycleImage, as: 'images' },
+        { model: User, as: 'seller', attributes: ['id', 'full_name', 'phone', 'email', 'role'] },
+        { model: Brand, as: 'brand', attributes: ['id', 'name', 'slug'] },
+        { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+      ],
+      limit: parsedLimit,
+      offset,
+      order: [['created_at', 'DESC']],
+    });
+
+    total = count;
+    listings = rows.map((bc) => ({
+      ...transformBicycle(bc, { role: 'admin' }),
+      category: 'bicycle',
+      target_type: 'bicycle',
+      target_id: bc.id,
+    }));
   } else {
-    // Union / All: Query pending commercial vehicles, bikes, scooters, and spare parts
+    // Union / All: Query pending commercial vehicles, bikes, scooters, spare parts, and bicycles
     const scootyTypeIds = await getScooterTypeIds();
     const scootySet = new Set(scootyTypeIds);
-    const [commercialResult, bikeResult, sparePartResult] = await Promise.all([
+    const [commercialResult, bikeResult, sparePartResult, bicycleResult] = await Promise.all([
       CommercialVehicle.findAndCountAll({
         where: {
           approved_at: null,
@@ -181,9 +208,24 @@ exports.listPending = async ({ targetType = 'all', category = null, page = 1, li
         offset,
         order: [['created_at', 'DESC']],
       }),
+      Bicycle.findAndCountAll({
+        where: {
+          approved_at: null,
+          status: { [Op.ne]: 'deleted' },
+        },
+        include: [
+          { model: BicycleImage, as: 'images' },
+          { model: User, as: 'seller', attributes: ['id', 'full_name', 'phone', 'email', 'role'] },
+          { model: Brand, as: 'brand', attributes: ['id', 'name', 'slug'] },
+          { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+        ],
+        limit: parsedLimit,
+        offset,
+        order: [['created_at', 'DESC']],
+      }),
     ]);
 
-    total = commercialResult.count + bikeResult.count + sparePartResult.count;
+    total = commercialResult.count + bikeResult.count + sparePartResult.count + bicycleResult.count;
     listings = [
       ...commercialResult.rows.map((v) => ({
         ...transformCommercialVehicleImages(v, null, { role: 'admin' }),
@@ -202,6 +244,12 @@ exports.listPending = async ({ targetType = 'all', category = null, page = 1, li
         category: 'spare_part',
         target_type: 'spare_part',
         target_id: sp.id,
+      })),
+      ...bicycleResult.rows.map((bc) => ({
+        ...transformBicycle(bc, { role: 'admin' }),
+        category: 'bicycle',
+        target_type: 'bicycle',
+        target_id: bc.id,
       })),
     ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, parsedLimit);
   }
@@ -239,6 +287,11 @@ exports.approveListing = async ({ targetType = null, targetId, adminId }) => {
     if (vehicle) detectedType = 'spare_part';
   }
 
+  if (!vehicle && (!detectedType || detectedType === 'bicycle')) {
+    vehicle = await Bicycle.findByPk(targetId);
+    if (vehicle) detectedType = 'bicycle';
+  }
+
   if (!vehicle && (!detectedType || detectedType === 'car')) {
     vehicle = await Car.findByPk(targetId);
     if (vehicle) detectedType = 'car';
@@ -248,7 +301,7 @@ exports.approveListing = async ({ targetType = null, targetId, adminId }) => {
     throw new AppError('Listing not found', 404);
   }
 
-  if (detectedType === 'commercial' || detectedType === 'bike' || detectedType === 'spare_part') {
+  if (detectedType === 'commercial' || detectedType === 'bike' || detectedType === 'spare_part' || detectedType === 'bicycle') {
     await vehicle.update({
       approved_at: new Date(),
       approved_by: adminId || null,
@@ -256,7 +309,11 @@ exports.approveListing = async ({ targetType = null, targetId, adminId }) => {
       status: 'active',
     });
 
-    const label = detectedType === 'bike' ? 'bike' : (detectedType === 'spare_part' ? 'spare part' : 'commercial vehicle');
+    const label = detectedType === 'bike'
+      ? 'bike'
+      : (detectedType === 'spare_part'
+          ? 'spare part'
+          : (detectedType === 'bicycle' ? 'bicycle' : 'commercial vehicle'));
     try {
       await Notification.create({
         user_id: vehicle.user_id,
@@ -272,7 +329,7 @@ exports.approveListing = async ({ targetType = null, targetId, adminId }) => {
 
     return {
       success: true,
-      message: `${detectedType === 'bike' ? 'Bike' : (detectedType === 'spare_part' ? 'Spare part' : 'Commercial')} listing approved successfully.`,
+      message: `${detectedType === 'bike' ? 'Bike' : (detectedType === 'spare_part' ? 'Spare part' : (detectedType === 'bicycle' ? 'Bicycle' : 'Commercial'))} listing approved successfully.`,
       listing: vehicle,
     };
   } else {
@@ -326,6 +383,11 @@ exports.rejectListing = async ({ targetType = null, targetId, adminId, reason })
     if (vehicle) detectedType = 'spare_part';
   }
 
+  if (!vehicle && (!detectedType || detectedType === 'bicycle')) {
+    vehicle = await Bicycle.findByPk(targetId);
+    if (vehicle) detectedType = 'bicycle';
+  }
+
   if (!vehicle && (!detectedType || detectedType === 'car')) {
     vehicle = await Car.findByPk(targetId);
     if (vehicle) detectedType = 'car';
@@ -335,7 +397,7 @@ exports.rejectListing = async ({ targetType = null, targetId, adminId, reason })
     throw new AppError('Listing not found', 404);
   }
 
-  if (detectedType === 'commercial' || detectedType === 'bike' || detectedType === 'spare_part') {
+  if (detectedType === 'commercial' || detectedType === 'bike' || detectedType === 'spare_part' || detectedType === 'bicycle') {
     await vehicle.update({
       status: 'deleted',
       deleted_at: new Date(),
@@ -344,7 +406,11 @@ exports.rejectListing = async ({ targetType = null, targetId, adminId, reason })
       approved_by: adminId || null,
     });
 
-    const label = detectedType === 'bike' ? 'bike' : (detectedType === 'spare_part' ? 'spare part' : 'commercial vehicle');
+    const label = detectedType === 'bike'
+      ? 'bike'
+      : (detectedType === 'spare_part'
+          ? 'spare part'
+          : (detectedType === 'bicycle' ? 'bicycle' : 'commercial vehicle'));
     try {
       await Notification.create({
         user_id: vehicle.user_id,
@@ -360,7 +426,7 @@ exports.rejectListing = async ({ targetType = null, targetId, adminId, reason })
 
     return {
       success: true,
-      message: `${detectedType === 'bike' ? 'Bike' : (detectedType === 'spare_part' ? 'Spare part' : 'Commercial')} listing rejected.`,
+      message: `${detectedType === 'bike' ? 'Bike' : (detectedType === 'spare_part' ? 'Spare part' : (detectedType === 'bicycle' ? 'Bicycle' : 'Commercial'))} listing rejected.`,
       listing: vehicle,
     };
   } else {

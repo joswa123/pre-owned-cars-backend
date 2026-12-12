@@ -10,16 +10,18 @@
 
 ## 1. Overview & Architectural Principles
 
-The platform's **Reports**, **Enquiries (Leads)**, **Wishlist**, **Views**, **Requirements**, and **Dealer Showroom** systems feature full **polymorphic support** across all three vehicle verticals: **Cars**, **Commercial Vehicles**, and **Bikes (Two-Wheelers)**:
+The platform's **Reports**, **Enquiries (Leads)**, **Wishlist**, **Views**, **Requirements**, and **Dealer Showroom** systems feature full **polymorphic support** across all verticals (**Cars**, **Commercial Vehicles**, **Bikes**, **Spare Parts**, and **Bicycles**):
 
 1. **Polymorphic Fields:**
-   - `target_type`: `'car'` | `'commercial'` | `'bike'` (default: `'car'`)
-   - `target_id`: UUID of the Car, Commercial Vehicle, or Bike
-   - `car_id`, `commercial_id`, `bike_id`: Entity-specific aliases accepted for backward compatibility
+   - `target_type`: `'car'` | `'commercial'` | `'bike'` | `'spare_part'` | `'bicycle'` (default: `'car'`)
+   - `target_id`: UUID of the Car, Commercial Vehicle, Bike, Spare Part, or Bicycle
+   - `car_id`, `commercial_id`, `bike_id`, `spare_part_id`, `bicycle_id`: Entity-specific aliases accepted for backward compatibility
 2. **Unified & Backward-Compatible Response Contracts:**
    - **`car` object:** Populated when `target_type === 'car'`, otherwise `null`.
    - **`commercial` / `commercialVehicle` object:** Populated with commercial vehicle attributes when `target_type === 'commercial'`, otherwise `null`.
    - **`bike` object:** Populated with bike attributes when `target_type === 'bike'`, otherwise `null`.
+   - **`sparePart` object:** Populated with spare part attributes when `target_type === 'spare_part'`, otherwise `null`.
+   - **`bicycle` object:** Populated with bicycle attributes when `target_type === 'bicycle'`, otherwise `null`.
    - **`vehicle` object:** A unified metadata object containing common attributes (`id`, `target_type`, `name`, `brand`, `model`, `year`, `price`, `status`, `primary_image`) for simplified UI rendering across all screens.
 
 ---
@@ -818,13 +820,14 @@ Accepts friendly mobile form fields (`vehicleTypeName`, `brandName`, nested `pri
 
 ---
 
-### 8.5 Find Matching Vehicles & Spare Parts (`GET /api/v1/requirements/:id/match-cars`, `/match-vehicles`, `/match-bikes`, `/match-spare-parts`)
-- **Method / Endpoint:** `GET /api/v1/requirements/:id/match-cars`, `/match-vehicles`, `/match-bikes`, or `/match-spare-parts`
+### 8.5 Find Matching Vehicles, Spare Parts & Bicycles (`GET /api/v1/requirements/:id/match-cars`, `/match-vehicles`, `/match-bikes`, `/match-spare-parts`, `/match-bicycles`)
+- **Method / Endpoint:** `GET /api/v1/requirements/:id/match-cars`, `/match-vehicles`, `/match-bikes`, `/match-spare-parts`, or `/match-bicycles`
 - **Auth:** Required
 - **Behavior:**
   - For **Commercial Requirements (`target_type: 'commercial'`)**: Searches active `CommercialVehicle` listings where `brand_id` matches, `vehicle_type_id` matches, price is between `min_price` and `max_price`, and km driven is between `min_km` and `max_km`.
   - For **Bike Requirements (`target_type: 'bike'`)**: Searches active `Bike` listings where `brand_id`, optional `model_id`, optional `vehicle_type_id`, price, and km match.
   - For **Spare Part Requirements (`target_type: 'spare_part'`)**: `brand_id` is **optional**; matches on `vehicle_type_id` (part type), optional `vehicle_category` (`car`, `bike`, `scooty`, `commercial`, plus `'all'`), optional `condition` (`new` | `used`), `min_price`/`max_price`, and keywords in `title`/`description`.
+  - For **Bicycle Requirements (`target_type: 'bicycle'`)**: `model_id`, `year`, and `vehicle_type_id` are explicitly ignored/nullified; matches active `Bicycle` listings on `brand_id` / `brand_name`, optional `condition` (`new` | `used`), `min_price`/`max_price`, and keywords in `title`/`description`.
   - For **Car Requirements (`target_type: 'car'`)**: Searches active `Car` listings where `brand_id` matches, `model_id` matches, and optional body/transmission filters match.
 
 ---
@@ -840,10 +843,10 @@ When a seller posts or updates a commercial vehicle (`POST /api/v1/commercial` o
 ---
 
 ### 8.7 Admin Requirements Directory (`GET /api/v1/admin/requirements` & `/requirements/:category`)
-- **Category-specific paths:** `/admin/requirements/cars`, `/admin/requirements/commercial`, `/admin/requirements/bikes`, `/admin/requirements/scooters`, `/admin/requirements/spare-parts`
+- **Category-specific paths:** `/admin/requirements/cars`, `/admin/requirements/commercial`, `/admin/requirements/bikes`, `/admin/requirements/scooters`, `/admin/requirements/spare-parts`, `/admin/requirements/bicycles`
 - **Auth:** Required (Admin)
 - **Query Parameters:**
-  - `category` / `target_type`: `'cars'` | `'commercial'` | `'bikes'` | `'scooters'` | `'spare-parts'` | `'all'`
+  - `category` / `target_type`: `'cars'` | `'commercial'` | `'bikes'` | `'scooters'` | `'spare-parts'` | `'bicycles'` | `'all'`
   - `status`: `'active'` | `'inactive'` | `'bought'` | `'deleted'` | `'all'`
   - `brand_id`: Filter by brand UUID
   - `vehicle_type_id`: Filter by vehicle type UUID

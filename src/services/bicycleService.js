@@ -18,6 +18,7 @@ const { Op, Sequelize } = require('sequelize');
 const { AppError } = require('../utils/errorHandler');
 const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
+const notificationQueue = require('../queues/notificationQueue');
 const { generateUniqueSlug } = require('../utils/slugify');
 const {
   extractPublicIdFromUrl,
@@ -605,6 +606,11 @@ exports.createBicycle = async (userId, userRole, rawData, files) => {
     );
 
     await transaction.commit();
+
+    notificationQueue.add({ bicycleId: bicycle.id }).catch((err) => {
+      console.error('Requirement matching queue error on createBicycle:', err);
+    });
+
     await invalidateBicycleCaches(bicycle.id, userId);
     return await exports.getBicycleById(bicycle.id, { id: userId, role: userRole });
   } catch (err) {
@@ -990,6 +996,11 @@ exports.updateBicycle = async (id, userId, userRole, rawData, files) => {
     }
 
     await transaction.commit();
+
+    if (bicycle.status === 'active') {
+      notificationQueue.add({ bicycleId: bicycle.id }).catch(() => {});
+    }
+
     await invalidateBicycleCaches(bicycle.id, bicycle.user_id);
     return await exports.getBicycleById(bicycle.id, { id: userId, role: userRole });
   } catch (err) {

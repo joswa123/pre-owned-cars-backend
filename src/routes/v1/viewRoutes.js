@@ -11,6 +11,8 @@ router.get('/bike/:id', protect, viewController.getBikeViews);
 router.get('/bike/:bikeId', protect, viewController.getBikeViews);
 router.get('/spare-part/:id', protect, viewController.getSparePartViews);
 router.get('/spare-part/:sparePartId', protect, viewController.getSparePartViews);
+router.get('/bicycle/:id', protect, viewController.getBicycleViews);
+router.get('/bicycle/:bicycleId', protect, viewController.getBicycleViews);
 router.get('/vehicle/:id', protect, viewController.getCarViews);
 router.get('/vehicle/:carId', protect, viewController.getCarViews);
 

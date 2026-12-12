@@ -1,12 +1,20 @@
 const Queue = require('bull');
-const { matchRequirementsForCar, matchRequirementsForCommercialVehicle, matchRequirementsForSparePart } = require('../services/requirementMatchingService');
+const {
+  matchRequirementsForCar,
+  matchRequirementsForCommercialVehicle,
+  matchRequirementsForSparePart,
+  matchRequirementsForBicycle,
+} = require('../services/requirementMatchingService');
 
 // In local dev or test, if Redis is down or has exceeded free quota, allow disabling Bull to prevent lockup
 if (process.env.DISABLE_BULL_IN_DEV === 'true' || process.env.NODE_ENV === 'test') {
   module.exports = {
     add: async (data) => {
       try {
-        if (data.sparePartId) {
+        if (data.bicycleId) {
+          console.log(`[Notification Queue Mock] Running matching synchronously for bicycleId: ${data.bicycleId}`);
+          await matchRequirementsForBicycle(data.bicycleId);
+        } else if (data.sparePartId) {
           console.log(`[Notification Queue Mock] Running matching synchronously for sparePartId: ${data.sparePartId}`);
           await matchRequirementsForSparePart(data.sparePartId);
         } else if (data.commercialVehicleId) {
@@ -45,8 +53,12 @@ if (process.env.DISABLE_BULL_IN_DEV === 'true' || process.env.NODE_ENV === 'test
 
   // Process the jobs
   notificationQueue.process(async (job) => {
-    const { carId, commercialVehicleId, sparePartId } = job.data;
-    if (sparePartId) {
+    const { carId, commercialVehicleId, sparePartId, bicycleId } = job.data;
+    if (bicycleId) {
+      console.log(`[Notification Queue] Processing bicycle matching for bicycleId: ${bicycleId}`);
+      await matchRequirementsForBicycle(bicycleId);
+      console.log(`[Notification Queue] Finished processing for bicycleId: ${bicycleId}`);
+    } else if (sparePartId) {
       console.log(`[Notification Queue] Processing spare part matching for sparePartId: ${sparePartId}`);
       await matchRequirementsForSparePart(sparePartId);
       console.log(`[Notification Queue] Finished processing for sparePartId: ${sparePartId}`);

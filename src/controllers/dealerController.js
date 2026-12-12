@@ -476,3 +476,69 @@ exports.getDealerSpareParts = catchAsync(async (req, res) => {
     },
   });
 });
+
+/**
+ * GET /dealers/:id/bicycles
+ * Returns filtered, paginated bicycles inventory for a dealer.
+ */
+exports.getDealerBicycles = catchAsync(async (req, res) => {
+  const dealerId = resolveDealerId(req);
+  const isOwner = Boolean(req.user?.id && req.user.id === dealerId);
+  const bicycleService = require('../services/bicycleService');
+  const { dealer, dealerProfile, cityDetail, districtDetail, stateDetail, locationText, showroomLocation } = await loadDealerContext(dealerId);
+
+  const filters = { ...req.query, dealer_id: dealerId };
+  if (!isOwner) {
+    filters.status = 'active';
+  }
+
+  const result = await bicycleService.getBicycles(
+    filters,
+    req.query.page || 1,
+    req.query.limit || 20,
+    req.query.sort_by || 'created_at',
+    req.query.sort_order || 'DESC',
+    req.user?.id || null,
+    req.user?.role || null
+  );
+
+  const total = result.pagination?.total !== undefined ? result.pagination.total : (result.bicycles?.length || 0);
+  const page = result.pagination?.page || parseInt(req.query.page, 10) || 1;
+  const limit = result.pagination?.limit || parseInt(req.query.limit, 10) || 20;
+  const totalPages = result.pagination?.totalPages || Math.ceil(total / limit) || 1;
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      ...result,
+      bicycles: result.bicycles || [],
+      total,
+      page,
+      limit,
+      totalPages,
+      pagination: result.pagination,
+      dealerProfile,
+      cityDetail,
+      districtDetail,
+      stateDetail,
+      location_text: locationText,
+      showroom_location: showroomLocation,
+      dealer: {
+        id: dealer.id,
+        full_name: dealer.full_name,
+        phone: dealer.phone,
+        email: dealer.email,
+        profile_picture: dealer.profile_picture,
+        whatsapp_number: dealer.whatsapp_number,
+        use_registered_for_whatsapp: dealer.use_registered_for_whatsapp,
+        role: dealer.role,
+        dealerProfile,
+        cityDetail,
+        districtDetail,
+        stateDetail,
+        location_text: locationText,
+        showroom_location: showroomLocation,
+      },
+    },
+  });
+});

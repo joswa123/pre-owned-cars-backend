@@ -21,6 +21,9 @@ const normalizeAdminCategory = (raw) => {
   if (['spare_part', 'spare_parts', 'spare-part', 'spare-parts', 'sparepart', 'spareparts'].includes(lower)) {
     return 'spare_part';
   }
+  if (['bicycle', 'bicycles', 'cycle', 'cycles'].includes(lower)) {
+    return 'bicycle';
+  }
   return null;
 };
 

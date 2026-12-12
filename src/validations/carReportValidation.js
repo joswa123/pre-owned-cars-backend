@@ -16,7 +16,7 @@ const REPORT_STATUSES = ['pending', 'in_review', 'resolved', 'dismissed'];
 const createCarReportSchema = Joi.object({
   car_id: Joi.string().uuid().optional(),
   target_id: Joi.string().uuid().optional(),
-  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part').default('car').optional(),
+  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part', 'bicycle').default('car').optional(),
   dealer_id: Joi.string().uuid().optional(),
   reason: Joi.string().trim().max(60).pattern(/^[a-z0-9]+(_[a-z0-9]+)*$/).required().messages({
     'string.empty': 'Reason is required',
@@ -40,7 +40,7 @@ const carReportQuerySchema = Joi.object({
   status: Joi.string().valid(...REPORT_STATUSES).optional(),
   car_id: Joi.string().uuid().optional(),
   target_id: Joi.string().uuid().optional(),
-  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part').optional(),
+  target_type: Joi.string().valid('car', 'commercial', 'bike', 'spare_part', 'bicycle').optional(),
   dealer_id: Joi.string().uuid().optional(),
   reason: Joi.string().trim().optional(),
   sortBy: Joi.string().optional(),

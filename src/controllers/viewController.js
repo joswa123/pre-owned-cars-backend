@@ -60,3 +60,16 @@ exports.getSparePartViews = catchAsync(async (req, res) => {
     data: result,
   });
 });
+
+exports.getBicycleViews = catchAsync(async (req, res) => {
+  const sellerId = req.user.id;
+  const bicycleId = req.params.id || req.params.bicycleId || req.params.carId;
+  const { limit = 20, cursor } = req.query;
+
+  const result = await viewService.getBicycleViews(sellerId, bicycleId, { limit, cursor });
+
+  res.status(200).json({
+    status: 'success',
+    data: result,
+  });
+});

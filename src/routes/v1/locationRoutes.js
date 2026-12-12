@@ -23,5 +23,6 @@ router.get('/dealers/:dealerId/commercial/filters', optionalAuth, dealerFilterLi
 router.get('/dealers/:dealerId/commercial', limiter, optionalAuth, locationController.getDealerCommercialVehicles);
 router.get('/dealers/:dealerId/bikes', limiter, optionalAuth, dealerController.getDealerBikes);
 router.get('/dealers/:dealerId/spare-parts', limiter, optionalAuth, dealerController.getDealerSpareParts);
+router.get('/dealers/:dealerId/bicycles', limiter, optionalAuth, dealerController.getDealerBicycles);
 
 module.exports = router;

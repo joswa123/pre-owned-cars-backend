@@ -55,8 +55,8 @@ Common HTTP Status Codes:
 ## 2. Admin API Endpoints Summary
 
 > **Category Isolation Rule:** All vehicle-facing Admin endpoints work in **two modes**:
-> 1. **Overall mode** (`/admin/traffic`, `/admin/dealers`, `/admin/enquiries`, `/admin/requirements`, `/admin/reports`, `/admin/listings/pending`): returns platform-wide totals/lists or accepts `?category=cars|commercial|bikes|scooters|spare-parts` (plus `all`).
-> 2. **Category-specific mode**: dedicated endpoints like `/admin/cars`, `/admin/commercial`, `/admin/bikes`, `/admin/scooters`, `/admin/spare-parts`, `/admin/dealers/:dealerId/bikes`, `/admin/enquiries/cars`, etc. return **strictly that category's records only** (`bike` never includes `scooter`, `scooter` never includes `bike`, and `spare-parts` are isolated to `spare_parts`).
+> 1. **Overall mode** (`/admin/traffic`, `/admin/dealers`, `/admin/enquiries`, `/admin/requirements`, `/admin/reports`, `/admin/listings/pending`): returns platform-wide totals/lists or accepts `?category=cars|commercial|bikes|scooters|spare-parts|bicycles` (plus `all`).
+> 2. **Category-specific mode**: dedicated endpoints like `/admin/cars`, `/admin/commercial`, `/admin/bikes`, `/admin/scooters`, `/admin/spare-parts`, `/admin/bicycles`, `/admin/dealers/:dealerId/bikes`, `/admin/enquiries/cars`, etc. return **strictly that category's records only** (`bike` never includes `scooter`, `scooter` never includes `bike`, `spare-parts` are isolated to `spare_parts`, and `bicycles` are isolated to `bicycles`).
 
 ### 2.1 Overall & Cross-Category Admin Endpoints
 
@@ -69,11 +69,11 @@ Common HTTP Status Codes:
 | **PATCH**| `/admin/users/:id/reject` | Reject a user account with optional reason | `application/json` |
 | **GET** | `/admin/dealers` | Paginated dealers (supports `?category=` & `?with_counts=true`) | `application/json` |
 | **GET** | `/admin/dealers/:id` | Single dealer full profile | `application/json` |
-| **GET** | `/admin/dealers/:dealerId/listings` | Dealer inventory (supports `?category=all\|cars\|commercial\|bikes\|scooters`) | `application/json` |
+| **GET** | `/admin/dealers/:dealerId/listings` | Dealer inventory (supports `?category=all\|cars\|commercial\|bikes\|scooters\|spare-parts\|bicycles`) | `application/json` |
 | **GET** | `/admin/enquiries` | Buyer leads across platform (supports `?category=`, `?target_type=`) | `application/json` |
 | **GET** | `/admin/requirements` | Buyer requirements across platform (supports `?category=`, `?target_type=`) | `application/json` |
-| **GET** | `/admin/listings/pending` | Pending moderation listings (`?category=all\|car\|commercial\|bike\|scooter`) | `application/json` |
-| **PATCH**| `/admin/listings/:id/approve` | Approve a pending listing (`car`, `commercial`, `bike`/`scooter`) | `application/json` |
+| **GET** | `/admin/listings/pending` | Pending moderation listings (`?category=all\|car\|commercial\|bike\|scooter\|spare_part\|bicycle`) | `application/json` |
+| **PATCH**| `/admin/listings/:id/approve` | Approve a pending listing (`car`, `commercial`, `bike`/`scooter`, `spare_part`, `bicycle`) | `application/json` |
 | **PATCH**| `/admin/listings/:id/reject` | Reject a listing with reason | `application/json` |
 | **GET** | `/admin/reports` *(or `/admin/car-reports`)* | Flagged listing reports (`?category=`, `?target_type=`) | `application/json` |
 | **GET** | `/admin/reports/unread-count` *(or `/car-reports/unread-count`)* | Count of pending reports (`?category=` supported) | `application/json` |
@@ -84,12 +84,12 @@ Common HTTP Status Codes:
 
 ### 2.2 Category-Specific Endpoints (Strictly Isolated)
 
-Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, **`scooters`** *(alias: `scooty`)*, or **`spare-parts`** *(alias: `spare_part`)*:
+Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, **`scooters`** *(alias: `scooty`)*, **`spare-parts`** *(alias: `spare_part`)*, or **`bicycles`** *(alias: `bicycle`)*:
 
 | Domain | Endpoints | Isolated Scope |
 | :--- | :--- | :--- |
 | **Traffic** | `GET /admin/traffic/{category}` | Returns ONLY `{category}` counts + enquiries |
-| **Dealer Inventory** | `GET /admin/dealers/:dealerId/cars`<br>`GET /admin/dealers/:dealerId/commercial`<br>`GET /admin/dealers/:dealerId/bikes`<br>`GET /admin/dealers/:dealerId/scooters` *(`/scooty`)*<br>`GET /admin/dealers/:dealerId/spare-parts` | Returns ONLY that dealer's listings in that category |
+| **Dealer Inventory** | `GET /admin/dealers/:dealerId/cars`<br>`GET /admin/dealers/:dealerId/commercial`<br>`GET /admin/dealers/:dealerId/bikes`<br>`GET /admin/dealers/:dealerId/scooters` *(`/scooty`)*<br>`GET /admin/dealers/:dealerId/spare-parts`<br>`GET /admin/dealers/:dealerId/bicycles` | Returns ONLY that dealer's listings in that category |
 | **Enquiries / Leads** | `GET /admin/enquiries/{category}` | Returns ONLY leads belonging to that category |
 | **Requirements** | `GET /admin/requirements/{category}` | Returns ONLY buyer requirements for that category |
 | **Pending Moderation** | `GET /admin/listings/pending/{category}` | Returns ONLY pending listings in that category |
@@ -104,6 +104,7 @@ Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, **`scooters
 | **Bikes** | `GET /admin/bikes`, `GET /admin/bikes/:id`, `POST /admin/bikes`, `PUT/PATCH /admin/bikes/:id`, `PATCH /admin/bikes/:id/sell`, `DELETE /admin/bikes/:id` | Bikes / motorcycles only (`404` for scooter IDs) |
 | **Scooters** | `GET /admin/scooters`, `GET /admin/scooters/:id`, `POST /admin/scooters`, `PUT/PATCH /admin/scooters/:id`, `PATCH /admin/scooters/:id/sell`, `DELETE /admin/scooters/:id` *(and `/admin/scooty/*` aliases)* | Scooty category only (`404` for bike IDs) |
 | **Spare Parts** | `GET /admin/spare-parts`, `GET /admin/spare-parts/:id`, `POST /admin/spare-parts`, `PUT/PATCH /admin/spare-parts/:id`, `PATCH /admin/spare-parts/:id/sell`, `DELETE /admin/spare-parts/:id` | Spare parts only (`Wheels & Tyres`, `Audio & Other Accessories`, `Other Spare Parts`) |
+| **Bicycles** | `GET /admin/bicycles`, `GET /admin/bicycles/:id`, `POST /admin/bicycles`, `PUT/PATCH /admin/bicycles/:id`, `PATCH /admin/bicycles/:id/sell`, `DELETE /admin/bicycles/:id` | Bicycles only (`bicycles` table, 19 OLX bicycle brands via `brand_types`) |
 
 ### 2.4 Taxonomy, Config, Banners & Highlights (Admin Routes)
 
@@ -123,7 +124,7 @@ Replace `{category}` with **`cars`**, **`commercial`**, **`bikes`**, **`scooters
 ### 3.1 Dashboard & Traffic Analytics
 
 #### Overall: `GET /api/v1/admin/traffic`
-Returns platform-wide stats plus `by_category` breakdown (`cars`, `commercial`, `bikes`, `scooters`).
+Returns platform-wide stats plus `by_category` breakdown (`cars`, `commercial`, `bikes`, `scooters`, `spare_parts`, `bicycles`).
 
 **Response `200 OK`:**
 ```json
@@ -285,8 +286,8 @@ Rejects a user account, changing status to `rejected`.
 - `limit` (number, default `20`)
 - `status` (`approved` | `pending` | `rejected`)
 - `search` (searches `full_name`, `phone`, `email`)
-- `category` (`all` | `cars` | `commercial` | `bikes` | `scooters` — filters to dealers active in that category and attaches `inventory_counts`)
-- `with_counts` (`true` | `false` — attaches `{ cars, commercial, bikes, scooters }` counts per dealer when `category=all`)
+- `category` (`all` | `cars` | `commercial` | `bikes` | `scooters` | `spare-parts` | `bicycles` — filters to dealers active in that category and attaches `inventory_counts`)
+- `with_counts` (`true` | `false` — attaches `{ cars, commercial, bikes, scooters, spare_parts, bicycles }` counts per dealer when `category=all`)
 
 #### `GET /api/v1/admin/dealers/:id`
 Returns single dealer profile with complete dealership info.
@@ -297,7 +298,8 @@ Returns single dealer profile with complete dealership info.
 - `GET /api/v1/admin/dealers/:dealerId/bikes` → `{ category: "bike", bikes: [...], pagination: {...} }` *(motorcycles only)*
 - `GET /api/v1/admin/dealers/:dealerId/scooters` *(alias `/scooty`)* → `{ category: "scooter", scooters: [...], bikes: [...], pagination: {...} }` *(scooters only)*
 - `GET /api/v1/admin/dealers/:dealerId/spare-parts` → `{ category: "spare_part", spare_parts: [...], pagination: {...} }` *(spare parts only)*
-- `GET /api/v1/admin/dealers/:dealerId/listings?category=all|cars|commercial|bikes|scooters|spare-parts` → Returns only the requested category, or `{ category: "all", cars, commercial, bikes, scooters, spare_parts }` when `all`.
+- `GET /api/v1/admin/dealers/:dealerId/bicycles` → `{ category: "bicycle", bicycles: [...], pagination: {...} }` *(bicycles only)*
+- `GET /api/v1/admin/dealers/:dealerId/listings?category=all|cars|commercial|bikes|scooters|spare-parts|bicycles` → Returns only the requested category, or `{ category: "all", cars, commercial, bikes, scooters, spare_parts, bicycles }` when `all`.
 
 ---
 
@@ -305,10 +307,10 @@ Returns single dealer profile with complete dealership info.
 
 #### `GET /api/v1/admin/enquiries` *(or `/admin/enquiries/:category`)*
 Platform-wide or category-scoped list of buyer inquiries.
-- **Category-specific paths:** `/admin/enquiries/cars`, `/admin/enquiries/commercial`, `/admin/enquiries/bikes`, `/admin/enquiries/scooters`
+- **Category-specific paths:** `/admin/enquiries/cars`, `/admin/enquiries/commercial`, `/admin/enquiries/bikes`, `/admin/enquiries/scooters`, `/admin/enquiries/spare-parts`, `/admin/enquiries/bicycles`
 
 **Query Parameters:**
-- `category` / `target_type`: `all` | `cars` | `commercial` | `bikes` | `scooters`
+- `category` / `target_type`: `all` | `cars` | `commercial` | `bikes` | `scooters` | `spare-parts` | `bicycles`
 - `page` (default `1`), `limit` (default `20`)
 - `status` (`new`, `contacted`, `closed`)
 - `seller_id` (UUID), `target_id` / `car_id` (UUID)
@@ -320,10 +322,10 @@ Platform-wide or category-scoped list of buyer inquiries.
 ### 3.5 Buying Requirements (Overall & Category-Specific)
 
 #### `GET /api/v1/admin/requirements` *(or `/admin/requirements/:category`)*
-- **Category-specific paths:** `/admin/requirements/cars`, `/admin/requirements/commercial`, `/admin/requirements/bikes`, `/admin/requirements/scooters`
+- **Category-specific paths:** `/admin/requirements/cars`, `/admin/requirements/commercial`, `/admin/requirements/bikes`, `/admin/requirements/scooters`, `/admin/requirements/spare-parts`, `/admin/requirements/bicycles`
 
 **Query Parameters:**
-- `category` / `target_type`: `all` | `cars` | `commercial` | `bikes` | `scooters`
+- `category` / `target_type`: `all` | `cars` | `commercial` | `bikes` | `scooters` | `spare-parts` | `bicycles`
 - `page`, `limit`, `status` (`active`, `inactive`/`expired`, `bought`/`sold`, `deleted`, `all`)
 - `user_id`, `brand_id`, `vehicle_type_id`, `model_id`, `start_date`, `end_date`
 
@@ -332,17 +334,17 @@ Platform-wide or category-scoped list of buyer inquiries.
 ### 3.6 Flagged Reports & Listing Moderation
 
 #### Pending Moderation (`GET /api/v1/admin/listings/pending` & `/pending/:category`)
-- `GET /api/v1/admin/listings/pending?category=all|cars|commercial|bikes|scooters&page=1&limit=20`
-- Category paths: `/admin/listings/pending/cars`, `/pending/commercial`, `/pending/bikes`, `/pending/scooters`
+- `GET /api/v1/admin/listings/pending?category=all|cars|commercial|bikes|scooters|spare-parts|bicycles&page=1&limit=20`
+- Category paths: `/admin/listings/pending/cars`, `/pending/commercial`, `/pending/bikes`, `/pending/scooters`, `/pending/spare-parts`, `/pending/bicycles`
 - Approve / Reject:
-  - `PATCH /api/v1/admin/listings/:id/approve` *(optional `{ "target_type": "car" | "commercial" | "bike" }`)*
+  - `PATCH /api/v1/admin/listings/:id/approve` *(optional `{ "target_type": "car" | "commercial" | "bike" | "spare_part" | "bicycle" }`)*
   - `PATCH /api/v1/admin/listings/:id/reject` *(required `{ "reason": "..." }`)*
 
 #### `GET /api/v1/admin/car-reports` *(Aliased at `/api/v1/admin/reports` and `/reports/:category`)*
 **Query Parameters:**
 - `page` (default `1`), `limit` (default `20`, max `100`)
 - `status` (`pending`, `in_review`, `resolved`, `dismissed`)
-- `category` / `target_type` (`cars` | `commercial` | `bikes` | `scooters` | `all`)
+- `category` / `target_type` (`cars` | `commercial` | `bikes` | `scooters` | `spare-parts` | `bicycles` | `all`)
 - `target_id` / `car_id` (UUID), `dealer_id` (UUID), `reason`, `sortBy`, `sortOrder`
 - **Unread Count:** `GET /api/v1/admin/reports/unread-count` & `GET /api/v1/admin/reports/{category}/unread-count`
 
@@ -637,7 +639,7 @@ export default api;
 ```javascript
 import api from './api';
 
-// Traffic Stats (Overall or ?category=cars|commercial|bikes|scooters)
+// Traffic Stats (Overall or ?category=cars|commercial|bikes|scooters|spare-parts|bicycles)
 export const fetchTrafficStats = (category = 'all') =>
   category && category !== 'all' ? api.get(`/admin/traffic/${category}`) : api.get('/admin/traffic');
 
@@ -654,6 +656,8 @@ export const fetchDealerCars = (dealerId) => api.get(`/admin/dealers/${dealerId}
 export const fetchDealerCommercial = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/commercial`, { params });
 export const fetchDealerBikes = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/bikes`, { params });
 export const fetchDealerScooters = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/scooters`, { params });
+export const fetchDealerSpareParts = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/spare-parts`, { params });
+export const fetchDealerBicycles = (dealerId, params) => api.get(`/admin/dealers/${dealerId}/bicycles`, { params });
 export const fetchDealerListings = (dealerId, category = 'all') =>
   api.get(`/admin/dealers/${dealerId}/listings`, { params: { category } });
 
@@ -663,7 +667,7 @@ export const fetchCategoryEnquiries = (category, params) => api.get(`/admin/enqu
 export const fetchCategoryRequirements = (category, params) => api.get(`/admin/requirements/${category}`, { params });
 
 // Category-Isolated Vehicle CRUD
-export const fetchAdminVehicles = (category, params) => api.get(`/admin/${category}`, { params }); // cars|commercial|bikes|scooters
+export const fetchAdminVehicles = (category, params) => api.get(`/admin/${category}`, { params }); // cars|commercial|bikes|scooters|spare-parts|bicycles
 
 // Reports & Pending Moderation
 export const fetchPendingListings = (category = 'all', params) =>

@@ -1,4 +1,4 @@
-const { View, Car, User, Brand, Model, CarStat, CommercialVehicle, CarType, Bike, SparePart } = require('../models');
+const { View, Car, User, Brand, Model, CarStat, CommercialVehicle, CarType, Bike, SparePart, Bicycle } = require('../models');
 const { Op } = require('sequelize');
 const { AppError } = require('../utils/errorHandler');
 const redisClient = require('../config/redis');
@@ -67,6 +67,13 @@ exports.getCarViews = async (sellerId, carId, { limit = 20, cursor = null } = {}
     });
     if (sparePart) {
       return exports.getSparePartViews(sellerId, carId, { limit, cursor });
+    }
+    const bicycle = await Bicycle.findOne({
+      where: { id: carId, user_id: sellerId },
+      paranoid: false,
+    });
+    if (bicycle) {
+      return exports.getBicycleViews(sellerId, carId, { limit, cursor });
     }
     throw new AppError('Vehicle not found or you are not authorized to view these metrics', 404);
   }
@@ -415,6 +422,84 @@ exports.getBikeViews = async (sellerId, bikeId, { limit = 20, cursor = null } = 
   };
 };
 
+exports.getBicycleViews = async (sellerId, bicycleId, { limit = 20, cursor = null } = {}) => {
+  const bicycle = await Bicycle.findOne({
+    where: { id: bicycleId, user_id: sellerId },
+    paranoid: false,
+    include: [
+      { model: Brand, as: 'brand', attributes: ['id', 'name'] },
+      { model: CarType, as: 'vehicleType', attributes: ['id', 'name'] },
+    ],
+  });
+  if (!bicycle) {
+    throw new AppError('Bicycle not found or you are not authorized to view these metrics', 404);
+  }
+
+  const limitNum = Math.min(parseInt(limit, 10) || 20, 100);
+  const baseRegisteredWhere = {
+    target_type: 'bicycle',
+    target_id: bicycleId,
+    user_id: { [Op.ne]: null },
+  };
+  const queryWhere = { ...baseRegisteredWhere };
+  const decodedCursor = decodeCursor(cursor);
+  if (decodedCursor) {
+    queryWhere.timestamp = { [Op.lt]: new Date(decodedCursor.timestamp) };
+  }
+
+  const [registeredResult, totalRegisteredCount, totalDbViews] = await Promise.all([
+    View.findAndCountAll({
+      where: queryWhere,
+      include: [{ model: User, as: 'user', attributes: ['id', 'full_name', 'phone'], required: false }],
+      order: [['timestamp', 'DESC'], ['id', 'DESC']],
+      limit: limitNum,
+    }),
+    View.count({ where: baseRegisteredWhere }),
+    View.count({ where: { target_type: 'bicycle', target_id: bicycleId } }),
+  ]);
+
+  const views = registeredResult.rows;
+  const totalViews = Math.max(bicycle.views_count || 0, totalDbViews);
+  const formattedViews = views.map((v) => {
+    const json = typeof v.toJSON === 'function' ? v.toJSON() : v;
+    return {
+      user_name: json.user?.full_name || 'Anonymous Visitor',
+      user_phone: json.user?.phone || 'N/A',
+      masked_phone: json.user?.phone ? maskPhone(json.user.phone) : 'N/A',
+      viewed_at: json.timestamp,
+    };
+  });
+
+  const lastView = views.length > 0 ? views[views.length - 1] : null;
+  const info = {
+    id: bicycle.id,
+    name: bicycle.title || [bicycle.brand?.name, 'Bicycle'].filter(Boolean).join(' '),
+    year: null,
+    price: bicycle.price,
+    status: bicycle.status,
+    number_plate: null,
+    type: 'bicycle',
+  };
+
+  return {
+    car_info: info,
+    vehicle_info: info,
+    bicycle_info: info,
+    meta: {
+      total_views: totalViews,
+      registered_views: totalRegisteredCount,
+      anonymous_views: Math.max(totalViews - totalRegisteredCount, 0),
+    },
+    views: formattedViews,
+    pagination: {
+      total: totalRegisteredCount,
+      limit: limitNum,
+      next_cursor: lastView ? encodeCursor({ timestamp: lastView.timestamp, id: lastView.id }) : null,
+      has_more: formattedViews.length === limitNum,
+    },
+  };
+};
+
 exports.getSparePartViews = async (sellerId, sparePartId, { limit = 20, cursor = null } = {}) => {
   const part = await SparePart.findOne({
     where: { id: sparePartId, user_id: sellerId },
@@ -475,6 +560,84 @@ exports.getSparePartViews = async (sellerId, sparePartId, { limit = 20, cursor =
     car_info: info,
     vehicle_info: info,
     spare_part_info: info,
+    meta: {
+      total_views: totalViews,
+      registered_views: totalRegisteredCount,
+      anonymous_views: Math.max(totalViews - totalRegisteredCount, 0),
+    },
+    views: formattedViews,
+    pagination: {
+      total: totalRegisteredCount,
+      limit: limitNum,
+      next_cursor: lastView ? encodeCursor({ timestamp: lastView.timestamp, id: lastView.id }) : null,
+      has_more: formattedViews.length === limitNum,
+    },
+  };
+};
+
+exports.getBicycleViews = async (sellerId, bicycleId, { limit = 20, cursor = null } = {}) => {
+  const bicycle = await Bicycle.findOne({
+    where: { id: bicycleId, user_id: sellerId },
+    paranoid: false,
+    include: [
+      { model: Brand, as: 'brand', attributes: ['id', 'name'] },
+      { model: CarType, as: 'vehicleType', attributes: ['id', 'name'] },
+    ],
+  });
+  if (!bicycle) {
+    throw new AppError('Bicycle not found or you are not authorized to view these metrics', 404);
+  }
+
+  const limitNum = Math.min(parseInt(limit, 10) || 20, 100);
+  const baseRegisteredWhere = {
+    target_type: 'bicycle',
+    target_id: bicycleId,
+    user_id: { [Op.ne]: null },
+  };
+  const queryWhere = { ...baseRegisteredWhere };
+  const decodedCursor = decodeCursor(cursor);
+  if (decodedCursor) {
+    queryWhere.timestamp = { [Op.lt]: new Date(decodedCursor.timestamp) };
+  }
+
+  const [registeredResult, totalRegisteredCount, totalDbViews] = await Promise.all([
+    View.findAndCountAll({
+      where: queryWhere,
+      include: [{ model: User, as: 'user', attributes: ['id', 'full_name', 'phone'], required: false }],
+      order: [['timestamp', 'DESC'], ['id', 'DESC']],
+      limit: limitNum,
+    }),
+    View.count({ where: baseRegisteredWhere }),
+    View.count({ where: { target_type: 'bicycle', target_id: bicycleId } }),
+  ]);
+
+  const views = registeredResult.rows;
+  const totalViews = Math.max(bicycle.views_count || 0, totalDbViews);
+  const formattedViews = views.map((v) => {
+    const json = typeof v.toJSON === 'function' ? v.toJSON() : v;
+    return {
+      user_name: json.user?.full_name || 'Anonymous Visitor',
+      user_phone: json.user?.phone || 'N/A',
+      masked_phone: json.user?.phone ? maskPhone(json.user.phone) : 'N/A',
+      viewed_at: json.timestamp,
+    };
+  });
+
+  const lastView = views.length > 0 ? views[views.length - 1] : null;
+  const info = {
+    id: bicycle.id,
+    name: bicycle.title || [bicycle.brand?.name, 'Bicycle'].filter(Boolean).join(' '),
+    year: null,
+    price: bicycle.price,
+    status: bicycle.status,
+    number_plate: null,
+    type: 'bicycle',
+  };
+
+  return {
+    car_info: info,
+    vehicle_info: info,
+    bicycle_info: info,
     meta: {
       total_views: totalViews,
       registered_views: totalRegisteredCount,
