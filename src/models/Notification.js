@@ -26,7 +26,7 @@ const Notification = sequelize.define('Notification', {
     onDelete: 'CASCADE',
   },
   target_type: {
-    type: DataTypes.ENUM('car', 'commercial', 'bike', 'spare_part'),
+    type: DataTypes.ENUM('car', 'commercial', 'bike', 'spare_part', 'bicycle'),
     allowNull: false,
     defaultValue: 'car',
   },

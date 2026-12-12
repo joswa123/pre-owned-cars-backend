@@ -14,7 +14,7 @@ const CarReport = sequelize.define('CarReport', {
     references: { model: 'cars', key: 'id' },
   },
   target_type: {
-    type: DataTypes.ENUM('car', 'commercial', 'bike', 'spare_part'),
+    type: DataTypes.ENUM('car', 'commercial', 'bike', 'spare_part', 'bicycle'),
     allowNull: false,
     defaultValue: 'car',
   },

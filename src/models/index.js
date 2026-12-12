@@ -37,6 +37,8 @@ const Bike = require('./Bike');
 const BikeImage = require('./BikeImage');
 const SparePart = require('./SparePart');
 const SparePartImage = require('./SparePartImage');
+const Bicycle = require('./Bicycle');
+const BicycleImage = require('./BicycleImage');
 
 // ==========================================
 // USER & PROFILE RELATIONSHIPS (1-to-1)
@@ -507,6 +509,90 @@ Notification.belongsTo(SparePart, {
   as: 'sparePart',
 });
 
+// ==========================================
+// BICYCLES ASSOCIATIONS
+// ==========================================
+User.hasMany(Bicycle, { foreignKey: 'user_id', as: 'bicycles' });
+User.hasMany(Bicycle, { foreignKey: 'user_id', as: 'postedBicycles' });
+Bicycle.belongsTo(User, { foreignKey: 'user_id', as: 'seller' });
+
+Bicycle.belongsTo(Brand, { foreignKey: 'brand_id', as: 'brand' });
+Brand.hasMany(Bicycle, { foreignKey: 'brand_id', as: 'bicycles' });
+
+Bicycle.belongsTo(CarType, { foreignKey: 'vehicle_type_id', as: 'vehicleType' });
+CarType.hasMany(Bicycle, { foreignKey: 'vehicle_type_id', as: 'bicycles' });
+
+Bicycle.belongsTo(State, { foreignKey: 'state_id', as: 'state' });
+Bicycle.belongsTo(District, { foreignKey: 'district_id', as: 'district' });
+Bicycle.belongsTo(City, { foreignKey: 'city_id', as: 'city' });
+
+Bicycle.belongsTo(User, { foreignKey: 'approved_by', as: 'approver' });
+
+Bicycle.hasMany(BicycleImage, {
+  foreignKey: 'bicycle_id',
+  as: 'images',
+  onDelete: 'CASCADE',
+});
+BicycleImage.belongsTo(Bicycle, {
+  foreignKey: 'bicycle_id',
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(Wishlist, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'wishlists',
+});
+
+Bicycle.hasMany(Lead, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'leads',
+});
+Lead.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(CarReport, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'reports',
+});
+CarReport.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(View, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'views',
+});
+View.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(Notification, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'notifications',
+});
+Notification.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
 const models = {
   User,
   CustomerProfile,
@@ -547,6 +633,8 @@ const models = {
   BikeImage,
   SparePart,
   SparePartImage,
+  Bicycle,
+  BicycleImage,
 };
 
 // Polyfill for Sequelize v3 compatibility where modern code expects findByPk

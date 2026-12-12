@@ -147,10 +147,16 @@ const IMAGE_UPLOAD_TRANSFORMATION = [
  * that send dummy text strings for video/audio.
  */
 function resolveMediaFolderContext(req) {
+  const isBicycle = req.baseUrl?.includes('bicycles') || req.originalUrl?.includes('bicycles') || Boolean(req.bicycleId);
   const isSparePart = req.baseUrl?.includes('spare-parts') || req.originalUrl?.includes('spare-parts') || Boolean(req.sparePartId);
   const isBike = req.baseUrl?.includes('bikes') || req.originalUrl?.includes('bikes') || req.baseUrl?.includes('scooters') || req.originalUrl?.includes('scooters') || Boolean(req.bikeId);
   const isCommercial = req.baseUrl?.includes('commercial') || req.originalUrl?.includes('commercial') || Boolean(req.commercialVehicleId);
 
+  if (isBicycle) {
+    const entityId = req.bicycleId || req.params?.id || req.body?.bicycle_id || crypto.randomUUID();
+    req.bicycleId = entityId;
+    return { entityFolder: 'bicycles', entityId, imagePrefix: 'bicycle' };
+  }
   if (isSparePart) {
     const entityId = req.sparePartId || req.params?.id || req.body?.spare_part_id || crypto.randomUUID();
     req.sparePartId = entityId;
@@ -355,6 +361,15 @@ const MAX_CAR_IMAGES = parseInt(process.env.MAX_CAR_IMAGES, 10) || 20;
 const MAX_COMMERCIAL_IMAGES = 10;
 const MAX_BIKE_IMAGES = 12;
 const MAX_SPARE_PART_IMAGES = 12;
+const MAX_BICYCLE_IMAGES = 12;
+
+const FIELD_MAX_BYTES = {
+  video: 100 * 1024 * 1024, // 100 MB
+  audio: 20 * 1024 * 1024,  // 20 MB
+  primary_image: 10 * 1024 * 1024,
+  secondary_images: 10 * 1024 * 1024,
+  images: 10 * 1024 * 1024,
+};
 
 const FIELD_MAX_COUNTS = {
   primary_image: 1,
@@ -369,6 +384,31 @@ const FIELD_MAX_COUNTS = {
   icon: 1,
   logo: 1,
 };
+
+function validateUploadedFieldSizes(req, next) {
+  const collected = [];
+  if (req.file) collected.push(req.file);
+  if (req.files) {
+    if (Array.isArray(req.files)) {
+      collected.push(...req.files);
+    } else {
+      Object.values(req.files).forEach((arr) => {
+        if (Array.isArray(arr)) collected.push(...arr);
+      });
+    }
+  }
+
+  for (const file of collected) {
+    const field = file?.fieldname;
+    const maxBytes = FIELD_MAX_BYTES[field];
+    const actualSize = Number(file?.size || 0);
+    if (maxBytes && actualSize > maxBytes) {
+      const mbLimit = Math.round(maxBytes / (1024 * 1024));
+      return next(new AppError(`File size exceeds allowable limit (${mbLimit}MB) for field "${field}".`, 413, 'FILE_TOO_LARGE'));
+    }
+  }
+  return next();
+}
 
 // ─── Multer Error Handling Wrapper ───────────────────────
 function wrapMulter(multerMiddleware) {
@@ -407,7 +447,7 @@ function wrapMulter(multerMiddleware) {
         }
         return next(new AppError(err.message || 'File upload failed', 400));
       }
-      next();
+      return validateUploadedFieldSizes(req, next);
     });
   };
 }
@@ -625,6 +665,67 @@ const sparePartMediaUploadRaw = multer({
   { name: 'audio', maxCount: 1 },
 ]);
 
+const bicycleMediaCloudinaryStorage = new CloudinaryStorage({
+  cloudinary,
+  params: async (req, file) => {
+    const bicycleId = req.bicycleId || req.params?.id || req.body?.bicycle_id || crypto.randomUUID();
+    req.bicycleId = bicycleId;
+    const uuid = crypto.randomUUID();
+
+    if (file.fieldname === 'video') {
+      return {
+        folder: `autodeal4u/bicycles/${bicycleId}/videos`,
+        resource_type: 'video',
+        public_id: `video-${uuid}`,
+      };
+    }
+    if (file.fieldname === 'audio') {
+      return {
+        folder: `autodeal4u/bicycles/${bicycleId}/audio`,
+        resource_type: 'video',
+        public_id: `audio-${uuid}`,
+      };
+    }
+
+    const prefix = file.fieldname === 'primary_image' ? 'primary' : 'bicycle';
+    return {
+      folder: `autodeal4u/bicycles/${bicycleId}`,
+      resource_type: 'image',
+      allowed_formats: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp'],
+      transformation: IMAGE_UPLOAD_TRANSFORMATION,
+      public_id: `${prefix}-${uuid}`,
+    };
+  },
+});
+
+const bicycleMediaStorage = isTestEnv
+  ? {
+      _handleFile(req, file, cb) {
+        if (file.fieldname === 'video' || file.fieldname === 'audio') {
+          return createTestMediaStorage('video')._handleFile(req, file, cb);
+        }
+        return createTestMediaStorage('image')._handleFile(req, file, cb);
+      },
+      _removeFile(req, file, cb) {
+        cb(null);
+      },
+    }
+  : bicycleMediaCloudinaryStorage;
+
+const bicycleMediaUploadRaw = multer({
+  storage: bicycleMediaStorage,
+  limits: {
+    fileSize: 100 * 1024 * 1024,
+  },
+  fileFilter: carMediaFileFilter,
+}).fields([
+  { name: 'primary_image', maxCount: 1 },
+  { name: 'secondary_images', maxCount: MAX_BICYCLE_IMAGES },
+  { name: 'images', maxCount: MAX_BICYCLE_IMAGES },
+  { name: 'video', maxCount: 1 },
+  { name: 'audio', maxCount: 1 },
+]);
+
 // ─── Named Exports ─────────────────────────────────────
 module.exports = {
   uploadVideo: wrapMulter(uploadVideoRaw.single('video')),
@@ -633,9 +734,11 @@ module.exports = {
   commercialMediaUpload: wrapMulter(commercialMediaUploadRaw),
   bikeMediaUpload: wrapMulter(bikeMediaUploadRaw),
   sparePartMediaUpload: wrapMulter(sparePartMediaUploadRaw),
+  bicycleMediaUpload: wrapMulter(bicycleMediaUploadRaw),
   MAX_COMMERCIAL_IMAGES,
   MAX_BIKE_IMAGES,
   MAX_SPARE_PART_IMAGES,
+  MAX_BICYCLE_IMAGES,
   wrapMulter,
   MAX_CAR_IMAGES,
   FIELD_MAX_COUNTS,
