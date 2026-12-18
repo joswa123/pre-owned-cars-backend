@@ -783,8 +783,9 @@ const buildCommercialFiltersWhere = async (rawFilters = {}) => {
     }
   }
 
-  const includeExpired = rawFilters.include_expired === true || rawFilters.include_expired === 'true';
-  if (!includeExpired) {
+  // Only apply the 90-day created_at cutoff when the caller explicitly requests include_expired=false
+  const explicitExcludeExpired = rawFilters.include_expired === false || rawFilters.include_expired === 'false';
+  if (explicitExcludeExpired) {
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
     if (!minCreatedAt || ninetyDaysAgo > minCreatedAt) {

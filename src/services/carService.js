@@ -867,12 +867,13 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
     }
   }
 
-  // 9. Brands filter (supports brands array/csv, brand_id, brand name/id)
+  // 9. Brands filter (supports brands array/csv, brand_id, brand name/slug/id)
   if (filters.brands && filters.brands.length) {
     const brandItems = Array.isArray(filters.brands) ? filters.brands : String(filters.brands).split(',');
     const resolvedBrandIds = [];
     const numericBrandIds = [];
     const nameBrandItems = [];
+    const lowerBrandItems = [];
 
     for (const item of brandItems) {
       const trimmed = String(item).trim();
@@ -884,14 +885,20 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
           numericBrandIds.push(parseInt(trimmed, 10));
         }
         nameBrandItems.push(trimmed);
+        lowerBrandItems.push(trimmed.toLowerCase());
       }
     }
 
-    if (numericBrandIds.length || nameBrandItems.length) {
+    if (numericBrandIds.length || lowerBrandItems.length) {
       const foundBrands = await Brand.findAll({
         where: {
           [Op.or]: [
-            ...(nameBrandItems.length ? [{ name: { [Op.in]: nameBrandItems } }] : []),
+            ...(lowerBrandItems.length
+              ? [
+                  { slug: { [Op.in]: lowerBrandItems } },
+                  sequelize.where(fn('LOWER', col('name')), { [Op.in]: lowerBrandItems }),
+                ]
+              : []),
             ...(numericBrandIds.length ? [{ external_id: { [Op.in]: numericBrandIds } }] : []),
           ],
         },
@@ -902,31 +909,17 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
 
     const uniqueBrandIds = [...new Set(resolvedBrandIds)];
     where.brand_id = { [Op.in]: uniqueBrandIds.length ? uniqueBrandIds : ['00000000-0000-0000-0000-000000000000'] };
-  } else if (filters.brand_id) {
-    const brandStr = String(filters.brand_id).trim();
+  } else if (filters.brand_id || filters.brand) {
+    const brandStr = String(filters.brand_id || filters.brand).trim();
     if (isUuid(brandStr)) {
       where.brand_id = brandStr;
     } else {
+      const lowerBrand = brandStr.toLowerCase();
       const brand = await Brand.findOne({
         where: {
           [Op.or]: [
-            { name: brandStr },
-            ...(/^\d+$/.test(brandStr) ? [{ external_id: parseInt(brandStr, 10) }] : []),
-          ],
-        },
-        attributes: ['id'],
-      });
-      where.brand_id = brand ? brand.id : '00000000-0000-0000-0000-000000000000';
-    }
-  } else if (filters.brand) {
-    const brandStr = String(filters.brand).trim();
-    if (isUuid(brandStr)) {
-      where.brand_id = brandStr;
-    } else {
-      const brand = await Brand.findOne({
-        where: {
-          [Op.or]: [
-            { name: brandStr },
+            { slug: lowerBrand },
+            sequelize.where(fn('LOWER', col('name')), lowerBrand),
             ...(/^\d+$/.test(brandStr) ? [{ external_id: parseInt(brandStr, 10) }] : []),
           ],
         },
@@ -937,12 +930,13 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
   }
 
   // 10. Models filter (supports models array/csv, model_ids array/csv, model_id, model name/id)
+  const brandScopeForModels = where.brand_id ? { brandId: where.brand_id } : {};
   const rawModels = filters.models || filters.model_ids;
   if (rawModels && rawModels.length) {
     const modelItems = Array.isArray(rawModels) ? rawModels : String(rawModels).split(',');
     const resolvedModelIds = [];
     const numericModelIds = [];
-    const nameModelItems = [];
+    const lowerModelItems = [];
 
     for (const item of modelItems) {
       const trimmed = String(item).trim();
@@ -953,15 +947,18 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
         if (/^\d+$/.test(trimmed)) {
           numericModelIds.push(parseInt(trimmed, 10));
         }
-        nameModelItems.push(trimmed);
+        lowerModelItems.push(trimmed.toLowerCase());
       }
     }
 
-    if (numericModelIds.length || nameModelItems.length) {
+    if (numericModelIds.length || lowerModelItems.length) {
       const foundModels = await Model.findAll({
         where: {
+          ...brandScopeForModels,
           [Op.or]: [
-            ...(nameModelItems.length ? [{ name: { [Op.in]: nameModelItems } }] : []),
+            ...(lowerModelItems.length
+              ? [sequelize.where(fn('LOWER', col('name')), { [Op.in]: lowerModelItems })]
+              : []),
             ...(numericModelIds.length ? [{ external_id: { [Op.in]: numericModelIds } }] : []),
           ],
         },
@@ -977,10 +974,12 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
     if (isUuid(modelStr)) {
       where.model_id = modelStr;
     } else {
+      const lowerModel = modelStr.toLowerCase();
       const model = await Model.findOne({
         where: {
+          ...brandScopeForModels,
           [Op.or]: [
-            { name: modelStr },
+            sequelize.where(fn('LOWER', col('name')), lowerModel),
             ...(/^\d+$/.test(modelStr) ? [{ external_id: parseInt(modelStr, 10) }] : []),
           ],
         },
@@ -993,17 +992,35 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
     if (isUuid(modelStr)) {
       where.model_id = modelStr;
     } else {
-      const foundModel = await Model.findOne({
+      const lowerModel = modelStr.toLowerCase();
+      const exactModels = await Model.findAll({
         where: {
+          ...brandScopeForModels,
           [Op.or]: [
-            { name: modelStr },
-            { name: { [Op.like]: `${modelStr}%` } },
+            sequelize.where(fn('LOWER', col('name')), lowerModel),
             ...(/^\d+$/.test(modelStr) ? [{ external_id: parseInt(modelStr, 10) }] : []),
           ],
         },
         attributes: ['id'],
       });
-      where.model_id = foundModel ? foundModel.id : '00000000-0000-0000-0000-000000000000';
+
+      let matchedIds = exactModels.map(m => m.id);
+      if (matchedIds.length === 0) {
+        const prefixModels = await Model.findAll({
+          where: {
+            ...brandScopeForModels,
+            name: { [Op.like]: `${modelStr}%` },
+          },
+          attributes: ['id'],
+        });
+        matchedIds = prefixModels.map(m => m.id);
+      }
+
+      where.model_id = matchedIds.length === 1
+        ? matchedIds[0]
+        : (matchedIds.length > 1
+            ? { [Op.in]: matchedIds }
+            : '00000000-0000-0000-0000-000000000000');
     }
   }
 
@@ -1192,10 +1209,9 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
     }
   }
 
-  const includeExpired = filters.include_expired === true || filters.include_expired === 'true';
-  const shouldEnforceExpiredCutoff = !includeExpired && (!isUserScope || filters.include_expired !== undefined);
-
-  if (shouldEnforceExpiredCutoff) {
+  // Only apply the 90-day created_at cutoff when the caller explicitly requests include_expired=false
+  const explicitExcludeExpired = filters.include_expired === false || filters.include_expired === 'false';
+  if (explicitExcludeExpired) {
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
     if (!minCreatedAt || ninetyDaysAgo > minCreatedAt) {
