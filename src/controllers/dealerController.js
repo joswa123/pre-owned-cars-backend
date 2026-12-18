@@ -20,13 +20,36 @@ const ALLOWED_SORT_BY = ['created_at', 'price', 'km_driven', 'year'];
 const ALLOWED_SORT_ORDER = ['ASC', 'DESC'];
 
 exports.getDealers = catchAsync(async (req, res) => {
-  const { name, state_id, district_id, city_id, page = 1, limit = 20 } = req.query;
+  const {
+    name,
+    company_name,
+    search,
+    state_id,
+    district_id,
+    city_id,
+    with_counts,
+    page = 1,
+    limit = 20,
+  } = req.query;
+  const category =
+    req.dealerCategory ??
+    req.params?.category ??
+    req.query.category ??
+    req.query.categories ??
+    req.query.target_type ??
+    req.query.type;
+
   const result = await dealerService.getActiveDealers(
-    { name, state_id, district_id, city_id },
+    { name, company_name, search, state_id, district_id, city_id, category, with_counts },
     page,
     limit
   );
   res.json({ status: 'success', data: result });
+});
+
+exports.getDealerCategories = catchAsync(async (req, res) => {
+  const summary = await dealerService.getDealerCategoriesSummary(req.query || {});
+  res.json({ status: 'success', data: summary });
 });
 
 exports.getDealer = catchAsync(async (req, res) => {
@@ -407,6 +430,70 @@ exports.getDealerBikes = catchAsync(async (req, res) => {
       profile_picture: dealer.profile_picture,
       whatsapp_number: dealer.whatsapp_number,
       use_registered_for_whatsapp: dealer.use_registered_for_whatsapp,
+    },
+  });
+});
+
+exports.getDealerScooters = catchAsync(async (req, res) => {
+  const dealerId = resolveDealerId(req);
+  const isOwner = Boolean(req.user?.id && req.user.id === dealerId);
+  const bikeService = require('../services/bikeService');
+  const { dealer, dealerProfile, cityDetail, districtDetail, stateDetail, locationText, showroomLocation } = await loadDealerContext(dealerId);
+
+  const filters = { categorySlug: 'scooty', ...req.query, dealer_id: dealerId };
+  if (!isOwner) {
+    filters.status = 'active';
+  }
+
+  const result = await bikeService.getBikes(
+    filters,
+    req.query.page || 1,
+    req.query.limit || 20,
+    req.query.sort_by || 'created_at',
+    req.query.sort_order || 'DESC',
+    req.user?.id || null,
+    req.user?.role || null
+  );
+
+  const total = result.pagination?.total !== undefined ? result.pagination.total : (result.bikes?.length || 0);
+  const page = result.pagination?.page || parseInt(req.query.page, 10) || 1;
+  const limit = result.pagination?.limit || parseInt(req.query.limit, 10) || 20;
+  const totalPages = result.pagination?.totalPages || Math.ceil(total / limit) || 1;
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      ...result,
+      vehicles: result.bikes || [],
+      scooters: result.bikes || [],
+      bikes: result.bikes || [],
+      total,
+      page,
+      limit,
+      totalPages,
+      pagination: result.pagination,
+      dealerProfile,
+      cityDetail,
+      districtDetail,
+      stateDetail,
+      location_text: locationText,
+      showroom_location: showroomLocation,
+      dealer: {
+        id: dealer.id,
+        full_name: dealer.full_name,
+        phone: dealer.phone,
+        email: dealer.email,
+        profile_picture: dealer.profile_picture,
+        whatsapp_number: dealer.whatsapp_number,
+        use_registered_for_whatsapp: dealer.use_registered_for_whatsapp,
+        role: dealer.role,
+        dealerProfile,
+        cityDetail,
+        districtDetail,
+        stateDetail,
+        location_text: locationText,
+        showroom_location: showroomLocation,
+      },
     },
   });
 });

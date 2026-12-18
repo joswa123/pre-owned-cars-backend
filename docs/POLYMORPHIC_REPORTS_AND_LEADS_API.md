@@ -620,6 +620,28 @@ Full paginated, sorted, and filtered commercial vehicle inventory for a specific
 
 ---
 
+### 5.4 Category-Wise Location & Dealer Discovery (`/api/v1/locations/dealers`)
+Discover dealers filtered by **location** (`city_id`, `district_id`, `state_id`), **search/name** (`company_name`, `name`, `search`), and **active inventory category**:
+
+- **Query Filter Mode (Existing Endpoint Enhanced):**
+  - `GET /api/v1/locations/dealers?category=bikes&city_id=<uuid>` *(aliases: `categories`, `target_type`, `type`)*
+  - `GET /api/v1/dealers?category=bikes&city_id=<uuid>`
+  - Supported values: `all` *(default)*, `cars` (`car`), `commercial`, `bikes` (`bike`), `scooters` (`scooter`, `scooty`), `spare-parts` (`spare_part`), `bicycles` (`bicycle`), or comma-separated (e.g., `?category=bikes,scooters`).
+  - Each dealer object includes `inventory_counts` (`{ cars, commercial, bikes, scooters, spare_parts, bicycles, total, category_count }`) and `active_categories` (`string[]`).
+- **Dedicated Category Path Endpoints:**
+  - `GET /api/v1/locations/dealers/categories` *(and `/api/v1/dealers/categories`)* — Returns category list with active dealer counts scoped by optional `state_id`, `district_id`, `city_id`, `company_name`/`search`.
+  - `GET /api/v1/locations/dealers/cars` *(and `/api/v1/dealers/cars`)*
+  - `GET /api/v1/locations/dealers/commercial` *(and `/api/v1/dealers/commercial`)*
+  - `GET /api/v1/locations/dealers/bikes` *(and `/api/v1/dealers/bikes`)*
+  - `GET /api/v1/locations/dealers/scooters` *(`/scooty`)* *(and `/api/v1/dealers/scooters`)*
+  - `GET /api/v1/locations/dealers/spare-parts` *(and `/api/v1/dealers/spare-parts`)*
+  - `GET /api/v1/locations/dealers/bicycles` *(and `/api/v1/dealers/bicycles`)*
+  - `GET /api/v1/locations/dealers/category/:category` *(and `/api/v1/dealers/category/:category`)*
+- **Per-Dealer Showroom Endpoints (All Categories):**
+  - `/api/v1/locations/dealers/:dealerId/{cars|commercial|bikes|scooters|spare-parts|bicycles}` *(and `/api/v1/dealers/:id/...`)*
+
+---
+
 ## 6. Summary Table of All Polymorphic Routes
 
 | Module | Route / Endpoint | Methods | Auth | Description |
@@ -641,6 +663,8 @@ Full paginated, sorted, and filtered commercial vehicle inventory for a specific
 | **Bikes** | `/api/v1/bikes` | GET, POST | Public / Auth | Full CRUD, browse, search, and manage bike listings |
 | **Bikes** | `/api/v1/bikes/:id/enquire` | POST | Authenticated | Direct lead generation enquiry for bikes |
 | **Dashboard** | `/api/v1/users/me/dashboard` | GET | Authenticated | Dashboard with `cars`, `commercial`, `bikes`, unified `vehicles`, `leads.by_target` |
+| **Dealer Directory** | `/api/v1/locations/dealers` & `/api/v1/dealers` | GET | Public | Location & category-filtered dealer directory (`?category=cars\|commercial\|bikes\|scooters\|spare-parts\|bicycles`) |
+| **Dealer Categories** | `/api/v1/locations/dealers/categories` & `/locations/dealers/{category}` | GET | Public | Active category counts & category-specific dealer lists |
 | **Dealer Profile** | `/api/v1/locations/dealers/:dealerId` | GET | Public | Dealer profile with `postedCars`, `postedCommercialVehicles`, `postedBikes`, `inventory_counts` |
 | **Dealer Profile** | `/api/v1/dealers/:id` | GET | Optional | Dealer profile with `?type=car\|commercial\|bike\|all` logic |
 | **Dealer Inventory** | `/api/v1/locations/dealers/:dealerId/bikes` | GET | Public | Full paginated bike showroom for dealer |

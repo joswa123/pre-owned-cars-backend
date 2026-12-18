@@ -1,4 +1,5 @@
 const locationService = require('../services/locationService');
+const dealerService = require('../services/dealerService');
 const { catchAsync } = require('../utils/errorHandler');
 const {
   State,
@@ -106,234 +107,65 @@ exports.getFullHierarchy = async (req, res, next) => {
   }
 };
 
-// 2. Get dealers by location filters
+// 2. Get dealers by location & optional vehicle category filters
 exports.getDealersByLocation = async (req, res, next) => {
   try {
-    const { state_id, district_id, city_id, company_name, page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
-    const where = { role: 'dealer' };
+    const query = req.query || {};
+    const {
+      state_id,
+      district_id,
+      city_id,
+      company_name,
+      name,
+      search,
+      with_counts,
+      page = 1,
+      limit = 20,
+    } = query;
 
-    // 1. Intelligent Location Hierarchy Resolution
-    if (city_id && String(city_id).trim() !== '') {
-      const trimmedCityId = String(city_id).trim();
-      const selectedCity = await City.findByPk(trimmedCityId, {
-        include: [{ model: District, as: 'district' }],
-      });
+    const category =
+      req.dealerCategory ??
+      req.params?.category ??
+      query.category ??
+      query.categories ??
+      query.target_type ??
+      query.type;
 
-      if (selectedCity) {
-        const districtName = selectedCity.district?.name?.toLowerCase();
-        const cityName = selectedCity.name?.toLowerCase();
-        const isMajorCityDistrict = districtName && cityName && (
-          districtName === cityName ||
-          districtName.includes(cityName) ||
-          cityName.includes(districtName)
-        );
-
-        if (isMajorCityDistrict && selectedCity.district_id) {
-          // Major hub (e.g. Coimbatore, Madurai): match dealers in city, district, or any locality under district
-          const districtCities = await City.findAll({
-            where: { district_id: selectedCity.district_id },
-            attributes: ['id'],
-            raw: true,
-          });
-          const cityIdsInDistrict = districtCities.map((c) => c.id);
-
-          where[Op.and] = where[Op.and] || [];
-          where[Op.and].push({
-            [Op.or]: [
-              { city_id: selectedCity.id },
-              { district_id: selectedCity.district_id },
-              ...(cityIdsInDistrict.length > 0 ? [{ city_id: cityIdsInDistrict }] : []),
-              { city: { [Op.like]: `%${selectedCity.name}%` } },
-            ],
-          });
-        } else {
-          where[Op.and] = where[Op.and] || [];
-          where[Op.and].push({
-            [Op.or]: [
-              { city_id: selectedCity.id },
-              { city: { [Op.like]: `%${selectedCity.name}%` } },
-            ],
-          });
-        }
-      } else {
-        where[Op.and] = where[Op.and] || [];
-        where[Op.and].push({
-          [Op.or]: [
-            { city_id: trimmedCityId },
-            { city: { [Op.like]: `%${trimmedCityId}%` } },
-          ],
-        });
-      }
-    } else if (district_id && String(district_id).trim() !== '') {
-      const trimmedDistrictId = String(district_id).trim();
-      const districtCities = await City.findAll({
-        where: { district_id: trimmedDistrictId },
-        attributes: ['id'],
-        raw: true,
-      });
-      const cityIdsInDistrict = districtCities.map((c) => c.id);
-
-      where[Op.and] = where[Op.and] || [];
-      where[Op.and].push({
-        [Op.or]: [
-          { district_id: trimmedDistrictId },
-          ...(cityIdsInDistrict.length > 0 ? [{ city_id: cityIdsInDistrict }] : []),
-        ],
-      });
-    }
-
-    if (state_id && String(state_id).trim() !== '') {
-      const trimmedStateId = String(state_id).trim();
-      const stateCities = await City.findAll({
-        where: { state_id: trimmedStateId },
-        attributes: ['id'],
-        raw: true,
-      });
-      const cityIdsInState = stateCities.map((c) => c.id);
-
-      where[Op.and] = where[Op.and] || [];
-      where[Op.and].push({
-        [Op.or]: [
-          { state_id: trimmedStateId },
-          ...(cityIdsInState.length > 0 ? [{ city_id: cityIdsInState }] : []),
-        ],
-      });
-    }
-
-    // 2. Search by company name or dealer full name
-    if (company_name && String(company_name).trim() !== '') {
-      const search = `%${String(company_name).trim()}%`;
-      where[Op.and] = where[Op.and] || [];
-      where[Op.and].push({
-        [Op.or]: [
-          { full_name: { [Op.like]: search } },
-          { '$dealerProfile.company_name$': { [Op.like]: search } },
-        ],
-      });
-    }
-
-    const dealers = await User.findAndCountAll({
-      where,
-      subQuery: false,
-      distinct: true,
-      attributes: [
-        'id',
-        'full_name',
-        'phone',
-        'email',
-        'profile_picture',
-        'state_id',
-        'district_id',
-        'city_id',
-        'city',
-        'state',
-        'whatsapp_number',
-        'use_registered_for_whatsapp',
-        'role',
-        'status',
-      ],
-      include: [
-        {
-          model: DealerProfile,
-          as: 'dealerProfile',
-          attributes: ['id', 'company_name', 'door_no', 'building_name', 'street_name', 'pincode', 'alt_phone', 'verified'],
-          required: false,
-        },
-        { model: State, as: 'stateDetail', attributes: ['id', 'name'] },
-        { model: District, as: 'districtDetail', attributes: ['id', 'name'] },
-        {
-          model: City,
-          as: 'cityDetail',
-          attributes: ['id', 'name'],
-          include: [
-            {
-              model: District,
-              as: 'district',
-              attributes: ['id', 'name'],
-              include: [{ model: State, as: 'state', attributes: ['id', 'name', 'code'] }],
-            },
-          ],
-        },
-      ],
-      limit: parseInt(limit),
-      offset,
-      order: [['full_name', 'ASC']],
-    });
-
-    const transformedDealers = dealers.rows.map((dealer) => {
-      const d = dealer.toJSON ? dealer.toJSON() : { ...dealer };
-      const fallbackDistrict = d.districtDetail || d.cityDetail?.district || null;
-      const fallbackState = d.stateDetail || d.cityDetail?.district?.state || null;
-
-      const cityDetail = d.cityDetail ? {
-        id: d.cityDetail.id,
-        name: d.cityDetail.name,
-      } : {
-        id: d.city_id || null,
-        name: d.city || '',
-      };
-      const districtDetail = fallbackDistrict ? {
-        id: fallbackDistrict.id,
-        name: fallbackDistrict.name,
-      } : {
-        id: d.district_id || null,
-        name: d.district || '',
-      };
-      const stateDetail = fallbackState ? {
-        id: fallbackState.id,
-        name: fallbackState.name,
-      } : {
-        id: d.state_id || null,
-        name: d.state || '',
-      };
-      const dealerProfile = d.dealerProfile || {
-        id: null,
-        user_id: d.id,
-        company_name: d.full_name || 'Dealer',
-        door_no: '',
-        building_name: '',
-        street_name: '',
-        pincode: '',
-        alt_phone: null,
-        verified: false,
-      };
-
-      const showroomLocation = {
-        showroom_name: dealerProfile.company_name || d.full_name || 'Dealer',
-        door_no: dealerProfile.door_no || '',
-        building_name: dealerProfile.building_name || '',
-        street_name: dealerProfile.street_name || '',
-        pincode: dealerProfile.pincode || '',
-        city: cityDetail.name || '',
-        city_id: cityDetail.id || null,
-        district: districtDetail.name || '',
-        district_id: districtDetail.id || null,
-        state: stateDetail.name || '',
-        state_id: stateDetail.id || null,
-        address_text: [dealerProfile.door_no, dealerProfile.building_name, dealerProfile.street_name, cityDetail.name, districtDetail.name, stateDetail.name, dealerProfile.pincode].filter(Boolean).join(', '),
-      };
-
-      d.cityDetail = cityDetail;
-      d.districtDetail = districtDetail;
-      d.stateDetail = stateDetail;
-      d.dealerProfile = dealerProfile;
-      d.location_text = [cityDetail.name, districtDetail.name, stateDetail.name].filter(Boolean).join(', ');
-      d.showroom_location = showroomLocation;
-
-      return d;
-    });
+    const result = await dealerService.getActiveDealers(
+      {
+        state_id,
+        district_id,
+        city_id,
+        company_name,
+        name,
+        search,
+        category,
+        with_counts,
+      },
+      page,
+      limit
+    );
 
     res.json({
       status: 'success',
-      data: transformedDealers,
-      dealers: transformedDealers,
-      pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
-        total: dealers.count,
-        totalPages: Math.ceil(dealers.count / limit) || 1,
-      },
+      category: result.category,
+      categories: result.categories,
+      data: result.dealers,
+      dealers: result.dealers,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 2b. Get dealer category directory & active dealer counts for location filters
+exports.getDealerCategories = async (req, res, next) => {
+  try {
+    const summary = await dealerService.getDealerCategoriesSummary(req.query || {});
+    res.json({
+      status: 'success',
+      data: summary,
     });
   } catch (error) {
     next(error);

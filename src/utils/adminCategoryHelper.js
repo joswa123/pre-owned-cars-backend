@@ -2,6 +2,7 @@
 
 const { Category, CarType } = require('../models');
 const { Op } = require('sequelize');
+const { findCategoryBySlug } = require('./categoryResolver');
 
 /**
  * Normalizes category / target_type query or path param into canonical keys:
@@ -31,7 +32,7 @@ const normalizeAdminCategory = (raw) => {
  * Resolves all active VehicleType (car_types) IDs belonging to the 'scooty' category.
  */
 const getScooterTypeIds = async () => {
-  const scootyCat = await Category.findOne({ where: { slug: 'scooty' }, attributes: ['id'] });
+  const scootyCat = await findCategoryBySlug('scooty', { attributes: ['id'] });
   if (!scootyCat) return [];
   const types = await CarType.findAll({
     where: { category_id: scootyCat.id, is_active: true },

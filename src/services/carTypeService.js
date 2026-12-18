@@ -6,6 +6,7 @@ const redisClient = require('../config/redis');
 const { generateUniqueSlug } = require('../utils/slugify');
 const cloudinaryHelper = require('../utils/cloudinaryHelper');
 const logger = require('../utils/logger');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const CACHE_KEY_PUBLIC_LIST = 'car-types:v3:list';
 const CACHE_TTL_SECONDS = 300; // 5 minutes
@@ -108,10 +109,7 @@ exports.getAllCarTypes = async (options = {}) => {
     if (categoryId) {
       where.category_id = categoryId;
     } else if (effectiveSlug) {
-      const targetCategory = await Category.findOne({
-        where: { slug: effectiveSlug },
-        attributes: ['id'],
-      });
+      const targetCategory = await findCategoryBySlug(effectiveSlug, { attributes: ['id'] });
       if (targetCategory) {
         if (defaultToCarCategory) {
           // Include legacy rows without category_id alongside explicit 'car' types
@@ -260,10 +258,7 @@ exports.createCarType = async (data = {}, uploadedFile = null, adminUser = null)
         throw new AppError('Selected category not found.', 404, 'CATEGORY_NOT_FOUND');
       }
     } else {
-      const defaultCarCategory = await Category.findOne({
-        where: { slug: 'car' },
-        attributes: ['id'],
-      });
+      const defaultCarCategory = await findCategoryBySlug('car', { attributes: ['id'] });
       resolvedCategoryId = defaultCarCategory ? defaultCarCategory.id : null;
     }
 

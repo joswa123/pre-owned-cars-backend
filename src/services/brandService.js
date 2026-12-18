@@ -7,6 +7,7 @@ const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
 const { generateUniqueSlug } = require('../utils/slugify');
 const logger = require('../utils/logger');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 /**
  * Invalidate all brand-related Redis caches
@@ -153,7 +154,7 @@ exports.getBrandsWithCarCounts = async () => {
       where: { status: 'active' },
       group: ['brand_id'],
     }),
-    Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] }),
+    findCategoryBySlug('bike', { attributes: ['id'] }),
   ]);
 
   const modelWhere = { is_active: { [Op.ne]: false } };

@@ -33,6 +33,7 @@ const {
   SORT_BY_WHITELIST,
 } = require('../validations/sparePartValidation');
 const { MAX_SPARE_PART_IMAGES } = require('../middlewares/upload');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const SPARE_TYPE_CACHE = { ts: 0, value: null };
 const SPARE_TYPE_TTL_MS = 60 * 1000;
@@ -91,8 +92,7 @@ const getSparePartCategoryAndTypes = async (transaction = null) => {
     return SPARE_TYPE_CACHE.value;
   }
 
-  const category = await Category.findOne({
-    where: { slug: 'spare-parts' },
+  const category = await findCategoryBySlug('spare-parts', {
     attributes: ['id', 'name', 'slug'],
     ...(transaction ? { transaction } : {}),
   });

@@ -31,6 +31,7 @@ const {
   SORT_BY_WHITELIST,
 } = require('../validations/bicycleValidation');
 const { MAX_BICYCLE_IMAGES } = require('../middlewares/upload');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const BICYCLE_TYPE_CACHE = { ts: 0, value: null };
 const BICYCLE_TYPE_TTL_MS = 60 * 1000;
@@ -89,8 +90,7 @@ const getBicycleCategoryAndTypes = async (transaction = null) => {
     return BICYCLE_TYPE_CACHE.value;
   }
 
-  const category = await Category.findOne({
-    where: { slug: 'bicycles' },
+  const category = await findCategoryBySlug('bicycles', {
     attributes: ['id', 'name', 'slug'],
     ...(transaction ? { transaction } : {}),
   });

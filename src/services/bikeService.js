@@ -32,6 +32,7 @@ const {
   SORT_BY_WHITELIST,
 } = require('../validations/bikeValidation');
 const { MAX_BIKE_IMAGES } = require('../middlewares/upload');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const clearCache = async (key) => {
   try {
@@ -131,8 +132,7 @@ const getCategoryAndTypeIds = async (categorySlug = 'bike', transaction = null) 
     }
   }
 
-  const category = await Category.findOne({
-    where: { slug: cfg.categorySlug },
+  const category = await findCategoryBySlug(cfg.categorySlug, {
     attributes: ['id', 'name', 'slug'],
     ...(transaction ? { transaction } : {}),
   });
@@ -1477,7 +1477,7 @@ exports.getBikeVehicleTypesWithCounts = async (options = {}) => {
     console.error('Redis get error in getBikeVehicleTypesWithCounts:', err);
   }
 
-  const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
+  const cat = await findCategoryBySlug(scopeCfg.categorySlug, { attributes: ['id'] });
   if (!cat) return [];
 
   const types = await CarType.findAll({
@@ -1585,13 +1585,16 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
   try {
     if (redisClient && redisClient.isOpen) {
       const cached = await redisClient.get(cacheKey);
-      if (cached) return JSON.parse(cached);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
     }
   } catch (err) {
     console.error('Redis get error in getBikeBrandsWithCounts:', err);
   }
 
-  const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
+  const cat = await findCategoryBySlug(scopeCfg.categorySlug, { attributes: ['id'] });
   if (!cat) return [];
 
   const targetTypeIds = await resolveBikeVehicleTypeIds(vehicleTypeId, cat.id, scopeCfg.categorySlug);
@@ -1686,7 +1689,7 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
   result.sort((a, b) => (b.vehicles_count - a.vehicles_count) || a.name.localeCompare(b.name));
 
   try {
-    if (redisClient && redisClient.isOpen) {
+    if (result.length > 0 && redisClient && redisClient.isOpen) {
       await redisClient.setEx(cacheKey, 300, JSON.stringify(result));
     }
   } catch (err) {
@@ -1699,7 +1702,7 @@ exports.getBikeBrandsWithCounts = async (options = {}) => {
 exports.getBikeModelsByBrand = async (brandIdentifier, options = {}) => {
   const scopeCfg = resolveCategoryScopeConfig(options.categorySlug || options.category || 'bike');
   const isScooter = scopeCfg.categorySlug === 'scooty';
-  const cat = await Category.findOne({ where: { slug: scopeCfg.categorySlug }, attributes: ['id'] });
+  const cat = await findCategoryBySlug(scopeCfg.categorySlug, { attributes: ['id'] });
   const rawIdent = String(brandIdentifier || '').trim();
   let brand = null;
 

@@ -4,6 +4,7 @@ const { AppError } = require('../utils/errorHandler');
 const sequelize = require('../config/database');
 const externalCatalogApi = require('./externalCatalogApi');
 const redisClient = require('../config/redis');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 // Cache helper using Redis
 const getCache = async (key) => {
@@ -156,7 +157,7 @@ exports.getModelsByBrand = async (brandId) => {
     ],
   ];
 
-  const bikeCat = await Category.findOne({ where: { slug: 'bike' }, attributes: ['id'] });
+  const bikeCat = await findCategoryBySlug('bike', { attributes: ['id'] });
   const modelWhere = {
     brandId: brand.id,
     is_active: { [Op.ne]: false },

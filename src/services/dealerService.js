@@ -19,19 +19,24 @@ const crypto = require('crypto');
 const redisClient = require('../config/redis');
 const { AppError } = require('../utils/errorHandler');
 const sequelize = require('../config/database');
+const {
+  DEALER_CATEGORY_DEFINITIONS,
+  KEY_TO_DEFINITION,
+  parseDealerCategories,
+  buildDealerCategoryLiteral,
+  getPublicDealerInventoryMap,
+} = require('../utils/dealerCategoryHelper');
+const { getScooterTypeIds } = require('../utils/adminCategoryHelper');
 
 /**
- * Get active dealers with filters and pagination
+ * Shared location + company/name WHERE builder for dealer discovery endpoints.
  */
-exports.getActiveDealers = async (filters = {}, page = 1, limit = 20) => {
-  const offset = (page - 1) * limit;
-  const where = {
-    role: 'dealer',
-  };
+const buildDealerLocationWhere = async (filters = {}) => {
+  const where = { role: 'dealer' };
 
-  // Search by name or company name
-  if (filters.name || filters.company_name) {
-    const search = `%${String(filters.name || filters.company_name).trim()}%`;
+  const searchTerm = filters.name || filters.company_name || filters.search;
+  if (searchTerm && String(searchTerm).trim() !== '') {
+    const search = `%${String(searchTerm).trim()}%`;
     where[Op.and] = where[Op.and] || [];
     where[Op.and].push({
       [Op.or]: [
@@ -41,7 +46,6 @@ exports.getActiveDealers = async (filters = {}, page = 1, limit = 20) => {
     });
   }
 
-  // Location filters
   if (filters.city_id && String(filters.city_id).trim() !== '') {
     const trimmedCityId = String(filters.city_id).trim();
     const selectedCity = await City.findByPk(trimmedCityId, {
@@ -128,6 +132,37 @@ exports.getActiveDealers = async (filters = {}, page = 1, limit = 20) => {
     });
   }
 
+  return where;
+};
+
+/**
+ * Get active dealers with location, name, and optional vehicle category filters.
+ */
+exports.getActiveDealers = async (filters = {}, page = 1, limit = 20) => {
+  const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
+  const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
+  const offset = (parsedPage - 1) * parsedLimit;
+
+  const rawCategory = filters.category ?? filters.categories ?? filters.target_type ?? filters.type;
+  const { isAll, categories } = parseDealerCategories(rawCategory);
+  const withCounts = filters.with_counts === undefined
+    ? true
+    : String(filters.with_counts).toLowerCase() !== 'false';
+
+  const where = await buildDealerLocationWhere(filters);
+  let scootyTypeIds = null;
+
+  if (!isAll && categories.length > 0) {
+    if (categories.includes('bike') || categories.includes('scooter')) {
+      scootyTypeIds = await getScooterTypeIds();
+    }
+    const categoryClause = await buildDealerCategoryLiteral(categories, scootyTypeIds, 'User');
+    if (categoryClause) {
+      where[Op.and] = where[Op.and] || [];
+      where[Op.and].push(categoryClause);
+    }
+  }
+
   const { count, rows } = await User.findAndCountAll({
     where,
     subQuery: false,
@@ -171,12 +206,17 @@ exports.getActiveDealers = async (filters = {}, page = 1, limit = 20) => {
         ],
       },
     ],
-    limit: parseInt(limit, 10),
+    limit: parsedLimit,
     offset,
     order: [['full_name', 'ASC']],
   });
 
-  // Transform to include location_text, safe default objects, and showroom_location
+  const dealerIds = rows.map((d) => d.id);
+  const inventoryMap = withCounts && dealerIds.length > 0
+    ? await getPublicDealerInventoryMap(dealerIds, scootyTypeIds)
+    : {};
+
+  // Transform to include location_text, safe default objects, showroom_location, and category inventory counts
   const dealers = rows.map((dealer) => {
     const d = dealer.toJSON ? dealer.toJSON() : { ...dealer };
     const fallbackDistrict = d.districtDetail || d.cityDetail?.district || null;
@@ -236,17 +276,96 @@ exports.getActiveDealers = async (filters = {}, page = 1, limit = 20) => {
     d.dealerProfile = dealerProfile;
     d.location_text = [cityDetail.name, districtDetail.name, stateDetail.name].filter(Boolean).join(', ');
     d.showroom_location = showroomLocation;
+
+    if (withCounts) {
+      const inv = inventoryMap[d.id] || {
+        counts: { cars: 0, commercial: 0, bikes: 0, scooters: 0, spare_parts: 0, bicycles: 0, total: 0 },
+        activeCategories: [],
+      };
+      const filteredCategoryCount = !isAll
+        ? categories.reduce((sum, catKey) => {
+            const field = KEY_TO_DEFINITION[catKey]?.countField;
+            return sum + (field ? (inv.counts[field] || 0) : 0);
+          }, 0)
+        : inv.counts.total;
+
+      d.inventory_counts = {
+        ...inv.counts,
+        category_count: filteredCategoryCount,
+      };
+      d.active_categories = inv.activeCategories;
+    }
+
     return d;
   });
 
+  const activeCategoryLabel = isAll
+    ? 'all'
+    : (categories.length === 1 ? categories[0] : categories.join(','));
+
   return {
+    category: activeCategoryLabel,
+    categories: isAll ? ['all'] : categories,
     dealers,
     pagination: {
-      page: parseInt(page, 10),
-      limit: parseInt(limit, 10),
+      page: parsedPage,
+      limit: parsedLimit,
       total: count,
-      totalPages: Math.ceil(count / limit) || 1,
+      totalPages: Math.ceil(count / parsedLimit) || 1,
     },
+  };
+};
+
+/**
+ * Returns supported dealer categories with live active dealer counts (location/search aware).
+ */
+exports.getDealerCategoriesSummary = async (filters = {}) => {
+  const baseWhere = await buildDealerLocationWhere(filters);
+  const scootyTypeIds = await getScooterTypeIds();
+
+  const countWithWhere = async (extraLiteral = null) => {
+    const whereClause = { ...baseWhere };
+    if (baseWhere[Op.and]) {
+      whereClause[Op.and] = [...baseWhere[Op.and]];
+    }
+    if (extraLiteral) {
+      whereClause[Op.and] = whereClause[Op.and] || [];
+      whereClause[Op.and].push(extraLiteral);
+    }
+
+    return User.count({
+      where: whereClause,
+      include: [
+        {
+          model: DealerProfile,
+          as: 'dealerProfile',
+          attributes: [],
+          required: false,
+        },
+      ],
+      distinct: true,
+      col: 'id',
+    });
+  };
+
+  const [totalDealers, ...perCategoryCounts] = await Promise.all([
+    countWithWhere(null),
+    ...DEALER_CATEGORY_DEFINITIONS.map(async (def) => {
+      const clause = await buildDealerCategoryLiteral([def.key], scootyTypeIds, 'User');
+      return countWithWhere(clause);
+    }),
+  ]);
+
+  const categories = DEALER_CATEGORY_DEFINITIONS.map((def, idx) => ({
+    key: def.key,
+    slug: def.slug,
+    label: def.label,
+    dealer_count: perCategoryCounts[idx] || 0,
+  }));
+
+  return {
+    total_dealers: totalDealers || 0,
+    categories,
   };
 };
 

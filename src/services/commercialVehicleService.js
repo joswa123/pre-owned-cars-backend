@@ -33,6 +33,7 @@ const {
   BOARD_TYPE_MAP,
   INSURANCE_TYPE_MAP,
 } = require('../validations/commercialValidation');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const clearCache = async (key) => {
   try {
@@ -2044,10 +2045,7 @@ exports.getCommercialVehicleTypesWithCounts = async (options = {}) => {
   }
 
   // 1. Find Commercial Category
-  const commCat = await Category.findOne({
-    where: { slug: 'commercial' },
-    attributes: ['id'],
-  });
+  const commCat = await findCategoryBySlug('commercial', { attributes: ['id'] });
 
   if (!commCat) {
     return [];
@@ -2206,10 +2204,7 @@ exports.getCommercialBrandsWithCounts = async (options = {}) => {
   }
 
   // 1. Find Commercial Category ID
-  const commCat = await Category.findOne({
-    where: { slug: 'commercial' },
-    attributes: ['id'],
-  });
+  const commCat = await findCategoryBySlug('commercial', { attributes: ['id'] });
 
   if (!commCat) {
     return [];

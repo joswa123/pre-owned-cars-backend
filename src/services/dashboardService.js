@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const redisClient = require('../config/redis');
 const { AppError } = require('../utils/errorHandler');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const CACHE_TTL = 60; // seconds
 const CACHE_KEY_PREFIX = 'dashboard:v2:user:';
@@ -239,7 +240,7 @@ const formatSingleCategoryResponse = (categoryKey, categoryBlock, requestedRole)
 };
 
 const resolveScooterTypeIds = async () => {
-  const scootyCat = await Category.findOne({ where: { slug: 'scooty' }, attributes: ['id'] });
+  const scootyCat = await findCategoryBySlug('scooty', { attributes: ['id'] });
   if (!scootyCat) return [];
   const types = await CarType.findAll({
     where: { is_active: true, category_id: scootyCat.id },
