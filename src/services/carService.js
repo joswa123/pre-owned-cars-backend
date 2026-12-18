@@ -42,11 +42,14 @@ const invalidateCarCaches = async (carId = null, userId = null, oldUserId = null
   try {
     // 1. Service-level exact & pattern cache keys
     await clearCache('brands:with_counts');
+    await clearCache('brands:with_counts:v2');
+    await clearCache('brands:with_counts:v3');
     await clearCache('board_type_stats');
     if (carId) {
       await clearCache(`car:${carId}`);
     }
     await clearCachePattern('cars:*');
+    await clearCachePattern('brands:*');
     await clearCachePattern('seller:*');
     await clearCachePattern('catalog:*');
     await clearCachePattern('car:leads:*');
@@ -65,6 +68,8 @@ const invalidateCarCaches = async (carId = null, userId = null, oldUserId = null
     const { clearCache: clearHttpCache } = require('../middlewares/cacheMiddleware');
     await clearHttpCache('/api/v1/cars');
     await clearHttpCache('/api/v1/catalog');
+    await clearHttpCache('/api/v1/brands');
+    await clearHttpCache('/api/v1/types');
     if (userId) {
       await clearHttpCache(`/api/v1/dealers/${userId}/cars`);
     }
@@ -930,98 +935,100 @@ const buildCarFiltersWhere = async (rawFilters = {}, { isUserScope = false, user
   }
 
   // 10. Models filter (supports models array/csv, model_ids array/csv, model_id, model name/id)
+  const buildModelTextCandidates = (rawModel) => {
+    const base = String(rawModel || '').replace(/\s+/g, ' ').trim();
+    if (!base) return [];
+    const set = new Set([base]);
+    if (/\bgtt\b/i.test(base)) set.add(base.replace(/\bgtt\b/gi, 'GT'));
+    if (base.includes('-')) set.add(base.replace(/-/g, ' ').replace(/\s+/g, ' ').trim());
+    return Array.from(set);
+  };
+
+  const resolveModelNameToken = async (rawToken, brandScope = {}, statusScope = null, carQueryModel = Car) => {
+    const trimmed = String(rawToken || '').trim();
+    if (!trimmed) return [];
+    if (isUuid(trimmed)) return [trimmed];
+
+    const candidates = buildModelTextCandidates(trimmed);
+    const lowerCandidates = candidates.map((c) => c.toLowerCase());
+    const numericId = /^\d+$/.test(trimmed) ? parseInt(trimmed, 10) : null;
+
+    const exactModels = await Model.findAll({
+      where: {
+        ...brandScope,
+        [Op.or]: [
+          sequelize.where(fn('LOWER', col('name')), { [Op.in]: lowerCandidates }),
+          ...(numericId !== null ? [{ external_id: numericId }] : []),
+        ],
+      },
+      attributes: ['id'],
+      raw: true,
+    });
+    const exactIds = exactModels.map((m) => m.id);
+
+    if (exactIds.length > 0) {
+      const countWhere = {
+        ...(where.brand_id ? { brand_id: where.brand_id } : {}),
+        ...(statusScope ? { status: statusScope } : {}),
+        model_id: exactIds.length === 1 ? exactIds[0] : { [Op.in]: exactIds },
+      };
+      const exactCarCount = await carQueryModel.count({ where: countWhere });
+      if (exactCarCount > 0) {
+        return exactIds;
+      }
+    }
+
+    // Fallback 1: bracket-year generation siblings (e.g. "3 Series GT" -> "3 Series GT [2014-2016]")
+    const bracketModels = await Model.findAll({
+      where: {
+        ...brandScope,
+        [Op.or]: candidates.map((c) => ({ name: { [Op.like]: `${c} [%` } })),
+      },
+      attributes: ['id'],
+      raw: true,
+    });
+    if (bracketModels.length > 0) {
+      return [...new Set([...exactIds, ...bracketModels.map((m) => m.id)])];
+    }
+
+    if (exactIds.length > 0) {
+      return exactIds;
+    }
+
+    // Fallback 2: prefix match
+    const prefixModels = await Model.findAll({
+      where: {
+        ...brandScope,
+        [Op.or]: candidates.map((c) => ({ name: { [Op.like]: `${c}%` } })),
+      },
+      attributes: ['id'],
+      raw: true,
+    });
+    return prefixModels.map((m) => m.id);
+  };
+
   const brandScopeForModels = where.brand_id ? { brandId: where.brand_id } : {};
+  const statusForModelCount = where.status || null;
   const rawModels = filters.models || filters.model_ids;
   if (rawModels && rawModels.length) {
     const modelItems = Array.isArray(rawModels) ? rawModels : String(rawModels).split(',');
     const resolvedModelIds = [];
-    const numericModelIds = [];
-    const lowerModelItems = [];
 
     for (const item of modelItems) {
-      const trimmed = String(item).trim();
-      if (!trimmed) continue;
-      if (isUuid(trimmed)) {
-        resolvedModelIds.push(trimmed);
-      } else {
-        if (/^\d+$/.test(trimmed)) {
-          numericModelIds.push(parseInt(trimmed, 10));
-        }
-        lowerModelItems.push(trimmed.toLowerCase());
-      }
-    }
-
-    if (numericModelIds.length || lowerModelItems.length) {
-      const foundModels = await Model.findAll({
-        where: {
-          ...brandScopeForModels,
-          [Op.or]: [
-            ...(lowerModelItems.length
-              ? [sequelize.where(fn('LOWER', col('name')), { [Op.in]: lowerModelItems })]
-              : []),
-            ...(numericModelIds.length ? [{ external_id: { [Op.in]: numericModelIds } }] : []),
-          ],
-        },
-        attributes: ['id'],
-      });
-      resolvedModelIds.push(...foundModels.map(m => m.id));
+      const ids = await resolveModelNameToken(item, brandScopeForModels, statusForModelCount, queryModel);
+      resolvedModelIds.push(...ids);
     }
 
     const uniqueModelIds = [...new Set(resolvedModelIds)];
     where.model_id = { [Op.in]: uniqueModelIds.length ? uniqueModelIds : ['00000000-0000-0000-0000-000000000000'] };
-  } else if (filters.model_id) {
-    const modelStr = String(filters.model_id).trim();
-    if (isUuid(modelStr)) {
-      where.model_id = modelStr;
-    } else {
-      const lowerModel = modelStr.toLowerCase();
-      const model = await Model.findOne({
-        where: {
-          ...brandScopeForModels,
-          [Op.or]: [
-            sequelize.where(fn('LOWER', col('name')), lowerModel),
-            ...(/^\d+$/.test(modelStr) ? [{ external_id: parseInt(modelStr, 10) }] : []),
-          ],
-        },
-        attributes: ['id'],
-      });
-      where.model_id = model ? model.id : '00000000-0000-0000-0000-000000000000';
-    }
-  } else if (filters.model) {
-    const modelStr = String(filters.model).trim();
-    if (isUuid(modelStr)) {
-      where.model_id = modelStr;
-    } else {
-      const lowerModel = modelStr.toLowerCase();
-      const exactModels = await Model.findAll({
-        where: {
-          ...brandScopeForModels,
-          [Op.or]: [
-            sequelize.where(fn('LOWER', col('name')), lowerModel),
-            ...(/^\d+$/.test(modelStr) ? [{ external_id: parseInt(modelStr, 10) }] : []),
-          ],
-        },
-        attributes: ['id'],
-      });
-
-      let matchedIds = exactModels.map(m => m.id);
-      if (matchedIds.length === 0) {
-        const prefixModels = await Model.findAll({
-          where: {
-            ...brandScopeForModels,
-            name: { [Op.like]: `${modelStr}%` },
-          },
-          attributes: ['id'],
-        });
-        matchedIds = prefixModels.map(m => m.id);
-      }
-
-      where.model_id = matchedIds.length === 1
-        ? matchedIds[0]
-        : (matchedIds.length > 1
-            ? { [Op.in]: matchedIds }
-            : '00000000-0000-0000-0000-000000000000');
-    }
+  } else if (filters.model_id || filters.model) {
+    const modelStr = String(filters.model_id || filters.model).trim();
+    const matchedIds = await resolveModelNameToken(modelStr, brandScopeForModels, statusForModelCount, queryModel);
+    where.model_id = matchedIds.length === 1
+      ? matchedIds[0]
+      : (matchedIds.length > 1
+          ? { [Op.in]: matchedIds }
+          : '00000000-0000-0000-0000-000000000000');
   }
 
   // 11. Variants filter (supports variants array/csv, variant_ids array/csv, variant_id, variant name/id)
@@ -2850,6 +2857,299 @@ exports.uploadCarVideo = async (carId, userId, file) => {
   await invalidateCarCaches(car.id, userId);
 
   return videoUrl;
+};
+
+/**
+ * Resolves active Car brands (linked via Cars CarTypes, existing car Models, or active Car rows)
+ * with live active Car counts and Model counts. Mirrors /api/v1/bicycles/brands.
+ */
+exports.getCarBrandsWithCounts = async (options = {}) => {
+  const { Category, CarType, BrandType } = require('../models');
+  const { findCategoryBySlug } = require('../utils/categoryResolver');
+
+  const includeEmpty =
+    options.include_empty !== false &&
+    options.include_empty !== 'false' &&
+    options.includeEmpty !== false &&
+    options.includeEmpty !== 'false';
+
+  const { state_id, district_id, city_id, min_price, max_price, posted_by_type, body_type, fuel_type, transmission } = options;
+
+  const [carCat, nonCarCats, activeCarRows, carModelRows] = await Promise.all([
+    findCategoryBySlug('car', { attributes: ['id'] }),
+    Promise.all([
+      findCategoryBySlug('bike', { attributes: ['id'] }),
+      findCategoryBySlug('scooty', { attributes: ['id'] }),
+      findCategoryBySlug('bicycles', { attributes: ['id'] }),
+      findCategoryBySlug('spare-parts', { attributes: ['id'] }),
+      findCategoryBySlug('commercial', { attributes: ['id'] }),
+    ]),
+    Car.findAll({
+      attributes: ['brand_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+      where: {
+        status: 'active',
+        ...(state_id ? { state_id } : {}),
+        ...(district_id ? { district_id } : {}),
+        ...(city_id ? { city_id } : {}),
+        ...(posted_by_type ? { posted_by_type: String(posted_by_type).toLowerCase() } : {}),
+        ...(body_type ? { body_type } : {}),
+        ...(fuel_type ? { fuel_type } : {}),
+        ...(transmission ? { transmission } : {}),
+        ...(min_price || max_price
+          ? {
+              price: {
+                ...(min_price ? { [Op.gte]: Number(min_price) } : {}),
+                ...(max_price ? { [Op.lte]: Number(max_price) } : {}),
+              },
+            }
+          : {}),
+      },
+      group: ['brand_id'],
+      raw: true,
+    }),
+    Model.findAll({
+      attributes: ['brandId', 'category_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+      where: { is_active: { [Op.ne]: false } },
+      group: ['brandId', 'category_id'],
+      raw: true,
+    }),
+  ]);
+
+  const nonCarCatIds = new Set(nonCarCats.filter(Boolean).map((c) => c.id));
+  const brandIdsSet = new Set();
+
+  if (carCat) {
+    const carTypes = await CarType.findAll({
+      where: { category_id: carCat.id, is_active: true },
+      attributes: ['id'],
+      raw: true,
+    });
+    const carTypeIds = carTypes.map((t) => t.id);
+    if (carTypeIds.length > 0) {
+      const [btRows, directBrands] = await Promise.all([
+        BrandType.findAll({ where: { type_id: carTypeIds }, attributes: ['brand_id'], raw: true }),
+        Brand.findAll({ where: { type_id: carTypeIds, is_active: true }, attributes: ['id'], raw: true }),
+      ]);
+      btRows.forEach((r) => brandIdsSet.add(r.brand_id));
+      directBrands.forEach((r) => brandIdsSet.add(r.id));
+    }
+  }
+
+  const countMap = {};
+  activeCarRows.forEach((r) => {
+    const cnt = parseInt(r.count, 10) || 0;
+    countMap[r.brand_id] = cnt;
+    brandIdsSet.add(r.brand_id);
+  });
+
+  const modelCountMap = {};
+  carModelRows.forEach((m) => {
+    if (m.category_id && nonCarCatIds.has(m.category_id)) return;
+    const bId = m.brandId || m.brand_id;
+    const cnt = parseInt(m.count, 10) || 0;
+    modelCountMap[bId] = (modelCountMap[bId] || 0) + cnt;
+    brandIdsSet.add(bId);
+  });
+
+  const allowedIds = Array.from(brandIdsSet);
+  if (allowedIds.length === 0) return [];
+
+  const brands = await Brand.findAll({
+    where: { id: allowedIds, is_active: true },
+    order: [['name', 'ASC']],
+  });
+
+  let result = brands.map((b) => {
+    const cnt = countMap[b.id] || 0;
+    const mCnt = modelCountMap[b.id] || 0;
+    return {
+      id: b.id,
+      name: b.name,
+      slug: b.slug,
+      logo: b.logo || null,
+      logo_url: b.logo || b.logoUrl || null,
+      car_count: cnt,
+      count: cnt,
+      vehicles_count: cnt,
+      model_count: mCnt,
+      models_count: mCnt,
+    };
+  });
+
+  if (!includeEmpty) {
+    result = result.filter((b) => b.car_count > 0);
+  }
+
+  result.sort((a, b) => (b.car_count - a.car_count) || a.name.localeCompare(b.name));
+  return result;
+};
+
+/**
+ * Resolves models for a given car brand with accurate active Car counts (matching GET /api/v1/cars).
+ */
+exports.getCarModelsByBrand = async (brandIdentifier, options = {}) => {
+  const { findCategoryBySlug } = require('../utils/categoryResolver');
+  const rawIdent = String(brandIdentifier || '').trim();
+  if (!rawIdent) throw new AppError('Brand identifier is required', 400);
+
+  const lower = rawIdent.toLowerCase();
+  const brand = await Brand.findOne({
+    where: isUuid(rawIdent)
+      ? { id: rawIdent, is_active: true }
+      : {
+          is_active: true,
+          [Op.or]: [
+            { slug: lower },
+            sequelize.where(fn('LOWER', col('name')), lower),
+            ...(/^\d+$/.test(rawIdent) ? [{ external_id: parseInt(rawIdent, 10) }] : []),
+          ],
+        },
+  });
+  if (!brand) throw new AppError('Car brand not found', 404);
+
+  const includeEmpty =
+    options.include_empty !== false &&
+    options.include_empty !== 'false' &&
+    options.includeEmpty !== false &&
+    options.includeEmpty !== 'false';
+
+  const nonCarCats = await Promise.all([
+    findCategoryBySlug('bike', { attributes: ['id'] }),
+    findCategoryBySlug('scooty', { attributes: ['id'] }),
+    findCategoryBySlug('bicycles', { attributes: ['id'] }),
+    findCategoryBySlug('spare-parts', { attributes: ['id'] }),
+    findCategoryBySlug('commercial', { attributes: ['id'] }),
+  ]);
+  const excludedCatIds = nonCarCats.filter(Boolean).map((c) => c.id);
+
+  const modelWhere = {
+    brandId: brand.id,
+    is_active: { [Op.ne]: false },
+  };
+  if (excludedCatIds.length > 0) {
+    modelWhere[Op.or] = [
+      { category_id: null },
+      { category_id: { [Op.notIn]: excludedCatIds } },
+    ];
+  }
+
+  const [models, carCounts] = await Promise.all([
+    Model.findAll({
+      where: modelWhere,
+      attributes: ['id', 'brandId', 'name', 'external_id', 'body_type', 'image_url', 'start_year', 'end_year'],
+      order: [['name', 'ASC']],
+    }),
+    Car.findAll({
+      attributes: ['model_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+      where: {
+        brand_id: brand.id,
+        status: 'active',
+        ...(options.state_id ? { state_id: options.state_id } : {}),
+        ...(options.district_id ? { district_id: options.district_id } : {}),
+        ...(options.city_id ? { city_id: options.city_id } : {}),
+      },
+      group: ['model_id'],
+      raw: true,
+    }),
+  ]);
+
+  const countMap = {};
+  carCounts.forEach((c) => {
+    countMap[c.model_id] = parseInt(c.count, 10) || 0;
+  });
+
+  let formattedModels = models.map((m) => {
+    const json = m.toJSON();
+    const cnt = countMap[json.id] || 0;
+    return {
+      ...json,
+      car_count: cnt,
+      count: cnt,
+      vehicles_count: cnt,
+    };
+  });
+
+  if (!includeEmpty) {
+    formattedModels = formattedModels.filter((m) => m.car_count > 0);
+  }
+
+  return {
+    brand: {
+      id: brand.id,
+      name: brand.name,
+      slug: brand.slug,
+      logo: brand.logo || null,
+      logo_url: brand.logo || brand.logoUrl || null,
+    },
+    models: formattedModels,
+  };
+};
+
+/**
+ * Returns active cars under a specific brand (mirrors GET /api/v1/bicycles/brands/:brandId).
+ */
+exports.getCarsByBrand = async (
+  brandIdentifier,
+  filters = {},
+  page = 1,
+  limit = 20,
+  sortBy = 'created_at',
+  sortOrder = 'DESC',
+  viewerUserId = null,
+  viewerRole = null
+) => {
+  const rawIdent = String(brandIdentifier || '').trim();
+  if (!rawIdent) throw new AppError('Brand identifier is required', 400);
+
+  const lower = rawIdent.toLowerCase();
+  const brand = await Brand.findOne({
+    where: isUuid(rawIdent)
+      ? { id: rawIdent, is_active: true }
+      : {
+          is_active: true,
+          [Op.or]: [
+            { slug: lower },
+            sequelize.where(fn('LOWER', col('name')), lower),
+            ...(/^\d+$/.test(rawIdent) ? [{ external_id: parseInt(rawIdent, 10) }] : []),
+          ],
+        },
+  });
+  if (!brand) throw new AppError('Car brand not found', 404);
+
+  const result = await exports.getCars(
+    { ...filters, brand_id: brand.id },
+    page,
+    limit,
+    sortBy,
+    sortOrder,
+    viewerUserId,
+    viewerRole
+  );
+
+  return {
+    brand: {
+      id: brand.id,
+      name: brand.name,
+      slug: brand.slug,
+      logo: brand.logo || null,
+      logo_url: brand.logo || brand.logoUrl || null,
+      car_count: result.total || 0,
+      count: result.total || 0,
+      vehicles_count: result.total || 0,
+    },
+    cars: result.cars,
+    vehicles: result.cars,
+    total: result.total,
+    page: result.page,
+    limit: result.limit,
+    totalPages: result.totalPages,
+    pagination: {
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+      totalPages: result.totalPages,
+    },
+  };
 };
 
 exports.invalidateCarCaches = invalidateCarCaches;

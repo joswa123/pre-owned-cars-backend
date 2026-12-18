@@ -119,7 +119,7 @@ const findBrandByIdentifier = async (brandId) => {
  * Get models for a specific brand (cached 15 mins)
  */
 exports.getModelsByBrand = async (brandId) => {
-  const cacheKey = `catalog:brand:${brandId}:models:v4`;
+  const cacheKey = `catalog:brand:${brandId}:models:v5`;
   const cached = await getCache(cacheKey);
   if (cached) return cached;
 
@@ -152,18 +152,26 @@ exports.getModelsByBrand = async (brandId) => {
         FROM cars AS car
         WHERE car.model_id = Model.id
         AND car.status = 'active'
+        AND car.deleted_at IS NULL
       )`),
       'car_count',
     ],
   ];
 
-  const bikeCat = await findCategoryBySlug('bike', { attributes: ['id'] });
+  const nonCarCats = await Promise.all([
+    findCategoryBySlug('bike', { attributes: ['id'] }),
+    findCategoryBySlug('scooty', { attributes: ['id'] }),
+    findCategoryBySlug('bicycles', { attributes: ['id'] }),
+    findCategoryBySlug('spare-parts', { attributes: ['id'] }),
+    findCategoryBySlug('commercial', { attributes: ['id'] }),
+  ]);
+  const excludedCatIds = nonCarCats.filter(Boolean).map((c) => c.id);
   const modelWhere = {
     brandId: brand.id,
     is_active: { [Op.ne]: false },
   };
-  if (bikeCat) {
-    modelWhere[Op.or] = [{ category_id: null }, { category_id: { [Op.ne]: bikeCat.id } }];
+  if (excludedCatIds.length > 0) {
+    modelWhere[Op.or] = [{ category_id: null }, { category_id: { [Op.notIn]: excludedCatIds } }];
   }
 
   let models = await Model.findAll({
@@ -178,10 +186,7 @@ exports.getModelsByBrand = async (brandId) => {
     if (externalData && externalData.length > 0) {
       await exports.syncCatalogData(externalData);
       models = await Model.findAll({
-        where: {
-          brandId: brand.id,
-          is_active: { [Op.ne]: false },
-        },
+        where: modelWhere,
         attributes: modelAttributes,
         order: [['name', 'ASC']],
       });
@@ -190,9 +195,12 @@ exports.getModelsByBrand = async (brandId) => {
 
   const formattedModels = models.map((m) => {
     const json = m.toJSON();
+    const countVal = parseInt(json.car_count || 0, 10);
     return {
       ...json,
-      car_count: parseInt(json.car_count || 0, 10),
+      car_count: countVal,
+      count: countVal,
+      vehicles_count: countVal,
     };
   });
 

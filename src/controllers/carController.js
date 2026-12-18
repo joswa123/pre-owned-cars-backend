@@ -385,3 +385,59 @@ exports.getSimilarRecommended = catchAsync(async (req, res) => {
     data: result
   });
 });
+
+/**
+ * Get Car Brands with Active Car Counts (mirrors /bicycles/brands)
+ */
+exports.getCarBrands = catchAsync(async (req, res) => {
+  const brands = await carService.getCarBrandsWithCounts(req.query || {});
+  res.status(200).json({
+    status: 'success',
+    count: brands.length,
+    data: brands,
+  });
+});
+
+/**
+ * Get Car Models for a Brand with Active Car Counts
+ */
+exports.getCarModelsByBrand = catchAsync(async (req, res) => {
+  const result = await carService.getCarModelsByBrand(req.params.brandId, req.query || {});
+  res.status(200).json({
+    status: 'success',
+    data: result.models,
+    models: result.models,
+    brand: result.brand,
+  });
+});
+
+/**
+ * Get Active Cars for a Specific Brand (mirrors /bicycles/brands/:brandId)
+ */
+exports.getCarsByBrand = catchAsync(async (req, res) => {
+  const {
+    page = 1,
+    limit = 20,
+    sortBy = 'created_at',
+    sort_by,
+    sortOrder = 'DESC',
+    sort_order,
+    ...filters
+  } = req.query || {};
+
+  const result = await carService.getCarsByBrand(
+    req.params.brandId,
+    filters,
+    Number(page),
+    Number(limit),
+    sort_by || sortBy || 'created_at',
+    sort_order || sortOrder || 'DESC',
+    req.user?.id || null,
+    req.user?.role || null
+  );
+
+  res.status(200).json({
+    status: 'success',
+    data: result,
+  });
+});

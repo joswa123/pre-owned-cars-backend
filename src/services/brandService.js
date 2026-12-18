@@ -122,7 +122,7 @@ function formatBrand(brand, isAdmin = false) {
  * Get brands with active car counts & model counts (for catalog browse)
  */
 exports.getBrandsWithCarCounts = async () => {
-  const cacheKey = 'brands:with_counts:v2';
+  const cacheKey = 'brands:with_counts:v3';
   try {
     if (redisClient && redisClient.isOpen) {
       const cached = await redisClient.get(cacheKey);
@@ -132,7 +132,7 @@ exports.getBrandsWithCarCounts = async () => {
     logger.warn(`Redis get error: ${e.message}`);
   }
 
-  const [brands, counts, bikeCat] = await Promise.all([
+  const [brands, counts, nonCarCats] = await Promise.all([
     Brand.findAll({
       where: { is_active: true },
       include: [
@@ -154,14 +154,21 @@ exports.getBrandsWithCarCounts = async () => {
       where: { status: 'active' },
       group: ['brand_id'],
     }),
-    findCategoryBySlug('bike', { attributes: ['id'] }),
+    Promise.all([
+      findCategoryBySlug('bike', { attributes: ['id'] }),
+      findCategoryBySlug('scooty', { attributes: ['id'] }),
+      findCategoryBySlug('bicycles', { attributes: ['id'] }),
+      findCategoryBySlug('spare-parts', { attributes: ['id'] }),
+      findCategoryBySlug('commercial', { attributes: ['id'] }),
+    ]),
   ]);
 
+  const excludedCatIds = nonCarCats.filter(Boolean).map((c) => c.id);
   const modelWhere = { is_active: { [Op.ne]: false } };
-  if (bikeCat) {
+  if (excludedCatIds.length > 0) {
     modelWhere[Op.or] = [
       { category_id: null },
-      { category_id: { [Op.ne]: bikeCat.id } },
+      { category_id: { [Op.notIn]: excludedCatIds } },
     ];
   }
   const modelCounts = await Model.findAll({
@@ -184,10 +191,13 @@ exports.getBrandsWithCarCounts = async () => {
   });
 
   const result = brands.map(b => {
+    const carCount = countMap[b.id] || 0;
     const modelCount = modelCountMap[b.id] || 0;
     return {
       ...formatBrand(b, false),
-      car_count: countMap[b.id] || 0,
+      car_count: carCount,
+      count: carCount,
+      vehicles_count: carCount,
       model_count: modelCount,
       models_count: modelCount,
     };
@@ -304,18 +314,41 @@ exports.getBrandsByType = async (typeId, options = {}) => {
     brandWhere.is_active = true;
   }
 
-  // Query brands linked through junction table OR matching fallback type_id
+  // Query brands linked through junction table, fallback type_id, or (for Car body types) active cars/models
+  const orClauses = [
+    { type_id: resolvedTypeId },
+    sequelize.literal(`EXISTS (
+      SELECT 1 FROM brand_types bt 
+      WHERE bt.brand_id = \`Brand\`.\`id\` 
+        AND bt.type_id = ${sequelize.escape(resolvedTypeId)}
+    )`),
+  ];
+
+  const carCategory = await findCategoryBySlug('car', { attributes: ['id'] });
+  const isCarBodyType = !vehicleType.category_id || (carCategory && vehicleType.category_id === carCategory.id);
+  if (isCarBodyType && vehicleType.name) {
+    const escapedTypeName = sequelize.escape(vehicleType.name);
+    orClauses.push(
+      sequelize.literal(`EXISTS (
+        SELECT 1 FROM cars c
+        WHERE c.brand_id = \`Brand\`.\`id\`
+          AND c.status = 'active'
+          AND c.deleted_at IS NULL
+          AND LOWER(c.body_type) = LOWER(${escapedTypeName})
+      )`),
+      sequelize.literal(`EXISTS (
+        SELECT 1 FROM models m
+        WHERE m.brand_id = \`Brand\`.\`id\`
+          AND (m.is_active IS NULL OR m.is_active = true)
+          AND LOWER(m.body_type) = LOWER(${escapedTypeName})
+      )`)
+    );
+  }
+
   const brands = await Brand.findAll({
     where: {
       ...brandWhere,
-      [Op.or]: [
-        { type_id: resolvedTypeId },
-        sequelize.literal(`EXISTS (
-          SELECT 1 FROM brand_types bt 
-          WHERE bt.brand_id = \`Brand\`.\`id\` 
-            AND bt.type_id = ${sequelize.escape(resolvedTypeId)}
-        )`),
-      ],
+      [Op.or]: orClauses,
     },
     include: [
       {
