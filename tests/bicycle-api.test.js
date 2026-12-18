@@ -295,10 +295,38 @@ describe('Bicycles Full API (Phase 1-4: Taxonomy, CRUD/Media, Polymorphic & Admi
       expect(heroFilterRes.body.data.bicycles.map((b) => b.id)).not.toContain(trekBicycleId);
 
       expect(brandsCountRes.status).toBe(200);
+      expect(brandsCountRes.body.count).toBeGreaterThanOrEqual(2);
       const trekCountEntry = brandsCountRes.body.data.find((b) => b.id === trekBrand.id);
       const heroCountEntry = brandsCountRes.body.data.find((b) => b.id === heroBrand.id);
       expect(trekCountEntry.bicycle_count).toBeGreaterThanOrEqual(1);
+      expect(trekCountEntry.cycle_count).toBe(trekCountEntry.bicycle_count);
+      expect(trekCountEntry.count).toBe(trekCountEntry.bicycle_count);
       expect(heroCountEntry.bicycle_count).toBeGreaterThanOrEqual(1);
+
+      const [brandByUuidRes, brandBySlugListRes, brandByCyclesRes] = await Promise.all([
+        request(app).get(`/api/v1/bicycles/brands/${trekBrand.id}`),
+        request(app).get('/api/v1/bicycles/brands/hero/list'),
+        request(app).get('/api/v1/bicycles/brands/trek/cycles?condition=used'),
+      ]);
+      expect(brandByUuidRes.status).toBe(200);
+      expect(brandByUuidRes.body.data.brand.id).toBe(trekBrand.id);
+      expect(brandByUuidRes.body.data.brand.cycle_count).toBeGreaterThanOrEqual(1);
+      expect(brandByUuidRes.body.data.bicycles.map((b) => b.id)).toContain(trekBicycleId);
+      expect(brandByUuidRes.body.data.cycles.map((b) => b.id)).toContain(trekBicycleId);
+      expect(brandByUuidRes.body.data.bicycles.map((b) => b.id)).not.toContain(heroBicycleId);
+
+      expect(brandBySlugListRes.status).toBe(200);
+      expect(brandBySlugListRes.body.data.brand.id).toBe(heroBrand.id);
+      expect(brandBySlugListRes.body.data.cycles.map((b) => b.id)).toContain(heroBicycleId);
+      expect(brandBySlugListRes.body.data.cycles.map((b) => b.id)).not.toContain(trekBicycleId);
+
+      expect(brandByCyclesRes.status).toBe(200);
+      expect(brandByCyclesRes.body.data.bicycles.map((b) => b.id)).toContain(trekBicycleId);
+
+      if (nonBicycleBrand) {
+        const badBrandPathRes = await request(app).get(`/api/v1/bicycles/brands/${nonBicycleBrand.id}`);
+        expect(badBrandPathRes.status).toBe(404);
+      }
 
       expect(bikesHeroRes.body.data.bikes.map((b) => b.id)).not.toContain(heroBicycleId);
       expect(carsRes.body.data.cars.map((c) => c.id)).not.toContain(trekBicycleId);

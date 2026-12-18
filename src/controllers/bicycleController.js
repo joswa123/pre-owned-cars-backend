@@ -223,6 +223,31 @@ exports.getBicycleBrands = catchAsync(async (req, res) => {
   res.status(200).json({ status: 'success', count: brands.length, data: brands });
 });
 
+exports.getBicyclesByBrand = catchAsync(async (req, res) => {
+  const {
+    page = 1,
+    limit = 20,
+    sort_by,
+    sortBy,
+    sort_order,
+    sortOrder,
+    ...filters
+  } = req.query || {};
+
+  const result = await bicycleService.getBicyclesByBrand(
+    req.params.brandId,
+    filters,
+    Number(page),
+    Number(limit),
+    sort_by || sortBy || 'created_at',
+    sort_order || sortOrder || 'DESC',
+    req.user?.id || null,
+    req.user?.role || null
+  );
+
+  res.status(200).json({ status: 'success', data: result });
+});
+
 exports.getBicycleTypes = catchAsync(async (req, res) => {
   const types = await bicycleService.getBicycleTypesWithCounts(req.query);
   res.status(200).json({ status: 'success', data: types });

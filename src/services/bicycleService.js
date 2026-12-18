@@ -1221,12 +1221,16 @@ exports.getBicycleBrandsWithCounts = async (options = {}) => {
     options.includeEmpty !== 'false';
   const vehicleTypeId = options.vehicle_type_id || options.vehicleTypeId || options.type_id || options.type || null;
   const conditionFilter = normalizeCondition(options.condition);
+  const { state_id, district_id, city_id, min_price, max_price, posted_by_type } = options;
 
-  const cacheKey = `bicycles:brands:with_counts:type=${vehicleTypeId || 'all'}:cond=${conditionFilter || 'all'}:empty=${includeEmpty}`;
+  const cacheKey = `bicycles:brands:with_counts:type=${vehicleTypeId || 'all'}:cond=${conditionFilter || 'all'}:empty=${includeEmpty}:st=${state_id || ''}:dt=${district_id || ''}:ct=${city_id || ''}:min=${min_price || ''}:max=${max_price || ''}:pb=${posted_by_type || ''}`;
   try {
     if (redisClient?.isOpen) {
       const cached = await redisClient.get(cacheKey);
-      if (cached) return JSON.parse(cached);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
     }
   } catch (err) {}
 
@@ -1255,8 +1259,15 @@ exports.getBicycleBrandsWithCounts = async (options = {}) => {
   if (vehicleTypeId) {
     countWhere.vehicle_type_id = scopedTypeIds.length === 1 ? scopedTypeIds[0] : { [Op.in]: scopedTypeIds };
   }
-  if (conditionFilter) {
-    countWhere.condition = conditionFilter;
+  if (conditionFilter) countWhere.condition = conditionFilter;
+  if (state_id) countWhere.state_id = state_id;
+  if (district_id) countWhere.district_id = district_id;
+  if (city_id) countWhere.city_id = city_id;
+  if (posted_by_type) countWhere.posted_by_type = posted_by_type;
+  if (min_price || max_price) {
+    countWhere.price = {};
+    if (min_price) countWhere.price[Op.gte] = Number(min_price);
+    if (max_price) countWhere.price[Op.lte] = Number(max_price);
   }
 
   const [brands, activeCounts] = await Promise.all([
@@ -1286,6 +1297,8 @@ exports.getBicycleBrandsWithCounts = async (options = {}) => {
       logo: b.logo || null,
       logo_url: b.logo || b.logoUrl || null,
       bicycle_count: cnt,
+      cycle_count: cnt,
+      count: cnt,
       vehicles_count: cnt,
     };
   });
@@ -1303,6 +1316,81 @@ exports.getBicycleBrandsWithCounts = async (options = {}) => {
   } catch (err) {}
 
   return result;
+};
+
+/**
+ * Returns a specific bicycle brand + all matching active bicycles under that brand.
+ * Supports UUID, slug (e.g. 'trek'), or name.
+ */
+exports.getBicyclesByBrand = async (
+  brandIdentifier,
+  filters = {},
+  page = 1,
+  limit = 20,
+  sortBy = 'created_at',
+  sortOrder = 'DESC',
+  viewerUserId = null,
+  viewerRole = null
+) => {
+  const rawIdent = String(brandIdentifier || '').trim();
+  if (!rawIdent) {
+    throw new AppError('Brand identifier is required', 400);
+  }
+
+  const { typeIds } = await getBicycleCategoryAndTypes();
+  const allowedBrandIds = await getAllowedBicycleBrandIds(typeIds);
+  if (allowedBrandIds.length === 0) {
+    throw new AppError('Bicycle brand catalog not initialized', 404);
+  }
+
+  const lower = rawIdent.toLowerCase();
+  const brand = await Brand.findOne({
+    where: {
+      [Op.and]: [
+        { id: { [Op.in]: allowedBrandIds }, is_active: true },
+        isUuid(rawIdent)
+          ? { id: rawIdent }
+          : {
+              [Op.or]: [
+                { slug: lower },
+                Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('name')), lower),
+              ],
+            },
+      ],
+    },
+  });
+
+  if (!brand) {
+    throw new AppError('Bicycle brand not found', 404);
+  }
+
+  const result = await exports.getBicycles(
+    { ...filters, brand_id: brand.id },
+    page,
+    limit,
+    sortBy,
+    sortOrder,
+    viewerUserId,
+    viewerRole
+  );
+
+  const totalCount = result.pagination?.total || 0;
+  return {
+    brand: {
+      id: brand.id,
+      name: brand.name,
+      slug: brand.slug,
+      logo: brand.logo || null,
+      logo_url: brand.logo || brand.logoUrl || null,
+      bicycle_count: totalCount,
+      cycle_count: totalCount,
+      count: totalCount,
+    },
+    bicycles: result.bicycles,
+    cycles: result.bicycles,
+    vehicles: result.bicycles,
+    pagination: result.pagination,
+  };
 };
 
 exports.getBicycleTypesWithCounts = async (options = {}) => {

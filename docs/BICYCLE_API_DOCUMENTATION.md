@@ -70,15 +70,22 @@
 ### 3.1 Seeded OLX Bicycle Brands (19)
 `Hercules`, `Hero`, `Adrenix`, `Atlas`, `BSA`, `BTwin`, `Firefox`, `G Sports`, `Giant`, `HRX`, `Keysto`, `Leader`, `Montra`, `Ninety one`, `Scott`, `Trek`, `Triban`, `Vector 91`, `Other Brands`.
 
-### 3.2 Get Bicycle Brands with Active Listing Counts
+### 3.2 Get Bicycle Brands with Active Cycle Counts (Endpoint 1)
 - **GET** `/api/v1/bicycles/brands` *(also `/api/v1/bicycles/vehicle-types/:vehicleTypeId/brands`, `/api/v1/bicycles/types/:typeId/brands`)*
 - **Query Params:**
   - `include_empty`: `'true'` (default) | `'false'` (return only brands with `bicycle_count > 0`)
   - `condition`: `'new'` | `'used'`
   - `state_id`, `district_id`, `city_id`
   - `min_price`, `max_price`
+  - `posted_by_type`: `'dealer'` | `'customer'`
   - `vehicle_type_id` / `type_id`
-- **Response (`200 OK`):** Array of bicycle-only brands sorted cleanly (`Other Brands` placed last), each containing `id`, `name`, `slug`, `logo`, and `bicycle_count` (count of active, approved, non-deleted bicycles matching active scope).
+- **Response (`200 OK`):** `{ status: "success", count: <brandCount>, data: [...] }` — Array of bicycle-only brands sorted by cycle count DESC then name ASC. Each brand includes `id`, `name`, `slug`, `logo`, `logo_url`, `bicycle_count`, `cycle_count`, `count`, and `vehicles_count`.
+
+### 3.2b Get Cycles List for a Chosen Brand (Endpoint 2)
+- **GET** `/api/v1/bicycles/brands/:brandId` *(aliases: `/api/v1/bicycles/brands/:brandId/list`, `/api/v1/bicycles/brands/:brandId/bicycles`, `/api/v1/bicycles/brands/:brandId/cycles`)*
+- **Path Param:** `:brandId` — Accepts Bicycle brand UUID, slug (e.g., `trek`, `hero`), or exact name (`404` if brand is not mapped to Bicycles).
+- **Query Params:** All listing filters (`condition`, `min_price`, `max_price`, `state_id`, `district_id`, `city_id`, `search`/`q`, `sort_by`/`sortBy`, `sort_order`/`sortOrder`, `page`, `limit`).
+- **Response (`200 OK`):** `{ status: "success", data: { brand: { id, name, slug, logo, bicycle_count, cycle_count, count }, bicycles: [...], cycles: [...], vehicles: [...], pagination: { ... } } }`.
 
 ### 3.3 Get Bicycle Types & Filter Metadata
 - **GET** `/api/v1/bicycles/types` *(alias: `/api/v1/bicycles/vehicle-types`, or `GET /api/v1/types?category=bicycles`)*

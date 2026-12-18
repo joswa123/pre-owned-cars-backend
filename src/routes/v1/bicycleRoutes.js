@@ -57,6 +57,10 @@ router.get('/', optionalAuth, bicycleController.getBicycles);
 
 // ─── Bicycle Catalog: Brands, Types & Filters (BEFORE /:id) ──────
 router.get('/brands', bicycleController.getBicycleBrands);
+router.get('/brands/:brandId/list', optionalAuth, bicycleController.getBicyclesByBrand);
+router.get('/brands/:brandId/bicycles', optionalAuth, bicycleController.getBicyclesByBrand);
+router.get('/brands/:brandId/cycles', optionalAuth, bicycleController.getBicyclesByBrand);
+router.get('/brands/:brandId', optionalAuth, bicycleController.getBicyclesByBrand);
 router.get('/vehicle-types/:vehicleTypeId/brands', bicycleController.getBicycleBrands);
 router.get('/types/:typeId/brands', bicycleController.getBicycleBrands);
 router.get('/types', bicycleController.getBicycleTypes);
