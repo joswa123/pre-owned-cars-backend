@@ -70,7 +70,7 @@ exports.getCars = catchAsync(async (req, res) => {
   }
 
   // Parse arrays
-  const arrayFields = ['brands', 'models', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
+  const arrayFields = ['brands', 'brand_ids', 'brandIds', 'models', 'model_ids', 'modelIds', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
   arrayFields.forEach(field => {
     if (filters[field] && typeof filters[field] === 'string') {
       filters[field] = filters[field].split(',').map(item => item.trim()).filter(Boolean);
@@ -138,7 +138,7 @@ exports.getUserCars = catchAsync(async (req, res) => {
   }
 
   // Parse arrays
-  const arrayFields = ['brands', 'models', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
+  const arrayFields = ['brands', 'brand_ids', 'brandIds', 'models', 'model_ids', 'modelIds', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
   arrayFields.forEach(field => {
     if (cleanedQuery[field] && typeof cleanedQuery[field] === 'string') {
       cleanedQuery[field] = cleanedQuery[field].split(',').map(item => item.trim()).filter(Boolean);

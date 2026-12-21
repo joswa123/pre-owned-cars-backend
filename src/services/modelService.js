@@ -52,6 +52,7 @@ exports.getAllModels = async (brandId = null) => {
           FROM cars AS car
           WHERE car.model_id = Model.id
           AND car.status = 'active'
+          AND car.deleted_at IS NULL
         )`),
         'car_count',
       ],
@@ -62,9 +63,12 @@ exports.getAllModels = async (brandId = null) => {
 
   return models.map((m) => {
     const json = m.toJSON();
+    const cnt = parseInt(json.car_count || 0, 10);
     return {
       ...json,
-      car_count: parseInt(json.car_count || 0, 10),
+      car_count: cnt,
+      count: cnt,
+      vehicles_count: cnt,
     };
   });
 };
@@ -94,6 +98,7 @@ exports.getModelById = async (id) => {
           FROM cars AS car
           WHERE car.model_id = Model.id
           AND car.status = 'active'
+          AND car.deleted_at IS NULL
         )`),
         'car_count',
       ],
@@ -106,9 +111,12 @@ exports.getModelById = async (id) => {
   });
   if (!model) throw new AppError('Model not found', 404);
   const json = model.toJSON();
+  const cnt = parseInt(json.car_count || 0, 10);
   return {
     ...json,
-    car_count: parseInt(json.car_count || 0, 10),
+    car_count: cnt,
+    count: cnt,
+    vehicles_count: cnt,
   };
 };
 
