@@ -33,6 +33,12 @@ const CarReport = require('./CarReport');
 const ReportReason = require('./ReportReason');
 const CommercialVehicle = require('./CommercialVehicle');
 const CommercialVehicleImage = require('./CommercialVehicleImage');
+const Bike = require('./Bike');
+const BikeImage = require('./BikeImage');
+const SparePart = require('./SparePart');
+const SparePartImage = require('./SparePartImage');
+const Bicycle = require('./Bicycle');
+const BicycleImage = require('./BicycleImage');
 
 // ==========================================
 // USER & PROFILE RELATIONSHIPS (1-to-1)
@@ -335,6 +341,258 @@ View.belongsTo(CommercialVehicle, {
   as: 'commercialVehicle',
 });
 
+// ==========================================
+// BIKE & TWO-WHEELER ASSOCIATIONS
+// ==========================================
+User.hasMany(Bike, { foreignKey: 'user_id', as: 'bikes' });
+User.hasMany(Bike, { foreignKey: 'user_id', as: 'postedBikes' });
+Bike.belongsTo(User, { foreignKey: 'user_id', as: 'seller' });
+
+Bike.belongsTo(CarType, { foreignKey: 'vehicle_type_id', as: 'vehicleType' });
+CarType.hasMany(Bike, { foreignKey: 'vehicle_type_id', as: 'bikes' });
+
+Bike.belongsTo(Brand, { foreignKey: 'brand_id', as: 'brand' });
+Brand.hasMany(Bike, { foreignKey: 'brand_id', as: 'bikes' });
+
+Bike.belongsTo(Model, { foreignKey: 'model_id', as: 'bikeModel' });
+Model.hasMany(Bike, { foreignKey: 'model_id', as: 'bikes' });
+
+Bike.belongsTo(State, { foreignKey: 'state_id', as: 'state' });
+Bike.belongsTo(District, { foreignKey: 'district_id', as: 'district' });
+Bike.belongsTo(City, { foreignKey: 'city_id', as: 'city' });
+
+Bike.belongsTo(User, { foreignKey: 'approved_by', as: 'approver' });
+
+Bike.hasMany(BikeImage, {
+  foreignKey: 'bike_id',
+  as: 'images',
+  onDelete: 'CASCADE',
+});
+BikeImage.belongsTo(Bike, {
+  foreignKey: 'bike_id',
+  as: 'bike',
+});
+
+Bike.hasMany(Wishlist, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bike' },
+  as: 'wishlists',
+});
+
+Bike.hasMany(Lead, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bike' },
+  as: 'leads',
+});
+Lead.belongsTo(Bike, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bike',
+});
+
+Bike.hasMany(CarReport, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bike' },
+  as: 'reports',
+});
+CarReport.belongsTo(Bike, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bike',
+});
+
+Bike.hasMany(View, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bike' },
+  as: 'views',
+});
+View.belongsTo(Bike, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bike',
+});
+
+Bike.hasMany(Notification, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bike' },
+  as: 'notifications',
+});
+Notification.belongsTo(Bike, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bike',
+});
+
+// ==========================================
+// SPARE PARTS ASSOCIATIONS
+// ==========================================
+User.hasMany(SparePart, { foreignKey: 'user_id', as: 'spareParts' });
+User.hasMany(SparePart, { foreignKey: 'user_id', as: 'postedSpareParts' });
+SparePart.belongsTo(User, { foreignKey: 'user_id', as: 'seller' });
+
+SparePart.belongsTo(CarType, { foreignKey: 'vehicle_type_id', as: 'vehicleType' });
+CarType.hasMany(SparePart, { foreignKey: 'vehicle_type_id', as: 'spareParts' });
+
+SparePart.belongsTo(State, { foreignKey: 'state_id', as: 'state' });
+SparePart.belongsTo(District, { foreignKey: 'district_id', as: 'district' });
+SparePart.belongsTo(City, { foreignKey: 'city_id', as: 'city' });
+
+SparePart.belongsTo(User, { foreignKey: 'approved_by', as: 'approver' });
+
+SparePart.hasMany(SparePartImage, {
+  foreignKey: 'spare_part_id',
+  as: 'images',
+  onDelete: 'CASCADE',
+});
+SparePartImage.belongsTo(SparePart, {
+  foreignKey: 'spare_part_id',
+  as: 'sparePart',
+});
+
+SparePart.hasMany(Wishlist, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'wishlists',
+});
+
+SparePart.hasMany(Lead, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'leads',
+});
+Lead.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+SparePart.hasMany(CarReport, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'reports',
+});
+CarReport.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+SparePart.hasMany(View, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'views',
+});
+View.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+SparePart.hasMany(Notification, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'spare_part' },
+  as: 'notifications',
+});
+Notification.belongsTo(SparePart, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'sparePart',
+});
+
+// ==========================================
+// BICYCLES ASSOCIATIONS
+// ==========================================
+User.hasMany(Bicycle, { foreignKey: 'user_id', as: 'bicycles' });
+User.hasMany(Bicycle, { foreignKey: 'user_id', as: 'postedBicycles' });
+Bicycle.belongsTo(User, { foreignKey: 'user_id', as: 'seller' });
+
+Bicycle.belongsTo(Brand, { foreignKey: 'brand_id', as: 'brand' });
+Brand.hasMany(Bicycle, { foreignKey: 'brand_id', as: 'bicycles' });
+
+Bicycle.belongsTo(CarType, { foreignKey: 'vehicle_type_id', as: 'vehicleType' });
+CarType.hasMany(Bicycle, { foreignKey: 'vehicle_type_id', as: 'bicycles' });
+
+Bicycle.belongsTo(State, { foreignKey: 'state_id', as: 'state' });
+Bicycle.belongsTo(District, { foreignKey: 'district_id', as: 'district' });
+Bicycle.belongsTo(City, { foreignKey: 'city_id', as: 'city' });
+
+Bicycle.belongsTo(User, { foreignKey: 'approved_by', as: 'approver' });
+
+Bicycle.hasMany(BicycleImage, {
+  foreignKey: 'bicycle_id',
+  as: 'images',
+  onDelete: 'CASCADE',
+});
+BicycleImage.belongsTo(Bicycle, {
+  foreignKey: 'bicycle_id',
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(Wishlist, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'wishlists',
+});
+
+Bicycle.hasMany(Lead, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'leads',
+});
+Lead.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(CarReport, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'reports',
+});
+CarReport.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(View, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'views',
+});
+View.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
+Bicycle.hasMany(Notification, {
+  foreignKey: 'target_id',
+  constraints: false,
+  scope: { target_type: 'bicycle' },
+  as: 'notifications',
+});
+Notification.belongsTo(Bicycle, {
+  foreignKey: 'target_id',
+  constraints: false,
+  as: 'bicycle',
+});
+
 const models = {
   User,
   CustomerProfile,
@@ -371,6 +629,12 @@ const models = {
   ReportReason,
   CommercialVehicle,
   CommercialVehicleImage,
+  Bike,
+  BikeImage,
+  SparePart,
+  SparePartImage,
+  Bicycle,
+  BicycleImage,
 };
 
 // Polyfill for Sequelize v3 compatibility where modern code expects findByPk

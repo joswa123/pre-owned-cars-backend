@@ -86,16 +86,25 @@ function formatRequirement(reqInstance) {
   if (!reqInstance) return null;
   const json = typeof reqInstance.toJSON === 'function' ? reqInstance.toJSON() : { ...reqInstance };
   const targetType = json.target_type || (json.vehicle_type_id ? 'commercial' : 'car');
+  const { PART_TYPE_LABELS } = require('../validations/sparePartValidation');
+  const partTypeName = json.part_type ? (PART_TYPE_LABELS[json.part_type] || json.part_type) : null;
 
   return {
     ...json,
     target_type: targetType,
-    brand_name: json.brand?.name || null,
+    brand_name: json.brand?.name || json.brand_name || null,
     model_name: json.carModel?.name || null,
     vehicle_type_name: json.vehicleType?.name || null,
+    part_type_name: partTypeName,
     vehicle_name: targetType === 'commercial'
       ? [json.brand?.name, json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Commercial Requirement'
-      : [json.brand?.name, json.carModel?.name, json.year].filter(Boolean).join(' ') || 'Car Requirement',
+      : (targetType === 'bike'
+          ? [json.brand?.name, json.carModel?.name || json.vehicleType?.name, json.year].filter(Boolean).join(' ') || 'Bike Requirement'
+          : (targetType === 'spare_part'
+              ? [json.brand?.name || json.brand_name, partTypeName, json.vehicleType?.name, json.vehicle_category && json.vehicle_category !== 'all' ? `(${json.vehicle_category})` : null, json.description].filter(Boolean).join(' ') || 'Spare Part Requirement'
+              : (targetType === 'bicycle'
+                  ? [json.brand?.name || json.brand_name, 'Bicycle', json.description].filter(Boolean).join(' ') || 'Bicycle Requirement'
+                  : [json.brand?.name, json.carModel?.name, json.year].filter(Boolean).join(' ') || 'Car Requirement'))),
   };
 }
 
@@ -104,11 +113,48 @@ exports.ALLOWED_TRANSMISSIONS = ALLOWED_TRANSMISSIONS;
 exports.resolvePurchasePlanDays = resolvePurchasePlanDays;
 exports.formatRequirement = formatRequirement;
 
+const normalizeTargetTypeFilter = (raw) => {
+  if (!raw) return null;
+  const lower = String(raw).trim().toLowerCase();
+  if (lower === 'all') return 'all';
+  if (lower === 'cars') return 'car';
+  if (lower === 'commercials') return 'commercial';
+  if (lower === 'bikes') return 'bike';
+  if (['spare_part', 'spare_parts', 'spare-part', 'spare-parts', 'sparepart', 'spareparts'].includes(lower)) return 'spare_part';
+  if (['bicycle', 'bicycles', 'cycle', 'cycles'].includes(lower)) return 'bicycle';
+  return lower;
+};
+
 /**
- * Create a new Buying Requirement (Polymorphic: Car or Commercial Vehicle)
+ * Resolves a CarType / VehicleType UUID, slug, or name to its UUID.
+ */
+const resolveVehicleTypeId = async (typeInput, transaction = null) => {
+  if (!typeInput) return null;
+  if (isUuid(typeInput)) {
+    const vt = await CarType.findByPk(typeInput, { transaction });
+    return vt ? vt.id : null;
+  }
+  const trimmedType = String(typeInput).trim();
+  const vt = await CarType.findOne({
+    where: {
+      [Op.or]: [
+        { slug: trimmedType.toLowerCase() },
+        { name: trimmedType },
+      ],
+    },
+    transaction,
+  });
+  return vt ? vt.id : null;
+};
+
+/**
+ * Create a new Buying Requirement (Polymorphic: Car, Commercial Vehicle, or Bike)
  */
 exports.createRequirement = async (userId, data) => {
-  const targetType = (data.target_type || (data.vehicle_type_id || data.vehicleTypeName ? 'commercial' : 'car')).toLowerCase();
+  const rawTarget = data.target_type
+    ? normalizeTargetTypeFilter(data.target_type)
+    : (data.vehicle_type_id || data.vehicleTypeName ? 'commercial' : 'car');
+  const targetType = rawTarget;
   const purchaseDays = resolvePurchasePlanDays(data.purchase_plan_days !== undefined ? data.purchase_plan_days : data.purchase_plan);
 
   const expiryDate = new Date();
@@ -149,22 +195,7 @@ exports.createRequirement = async (userId, data) => {
     const typeInput = data.vehicle_type_id || data.vehicleTypeName || data.vehicle_type;
     if (!typeInput) throw new AppError('vehicle_type_id or vehicleTypeName is required for commercial requirements', 400);
 
-    let vehicleTypeId = null;
-    if (isUuid(typeInput)) {
-      const vt = await CarType.findByPk(typeInput);
-      vehicleTypeId = vt ? vt.id : null;
-    } else {
-      const trimmedType = String(typeInput).trim();
-      const vt = await CarType.findOne({
-        where: {
-          [Op.or]: [
-            { slug: trimmedType.toLowerCase() },
-            { name: trimmedType },
-          ],
-        },
-      });
-      vehicleTypeId = vt ? vt.id : null;
-    }
+    const vehicleTypeId = await resolveVehicleTypeId(typeInput);
     if (!vehicleTypeId) throw new AppError('Vehicle type not found', 404);
 
     const requirement = await Requirement.create({
@@ -182,6 +213,171 @@ exports.createRequirement = async (userId, data) => {
       transmission: null,
       board_type: data.board_type || null,
       color: data.color || null,
+      purchase_plan_days: purchaseDays,
+      expiry_date: expiryDate,
+      status: 'active',
+      description: data.description || null,
+    });
+
+    const dashboardService = require('./dashboardService');
+    await dashboardService.invalidateDashboardCache(userId);
+
+    const saved = await Requirement.findByPk(requirement.id, {
+      include: requirementIncludes,
+    });
+    return formatRequirement(saved);
+  }
+
+  // ── 1b. Bike Requirement ───────────────────────────────────────────
+  if (targetType === 'bike') {
+    const brandId = await resolveBrandId(data.brand_id || data.brandName || data.brand);
+    if (!brandId) throw new AppError('Brand not found', 404);
+
+    let modelId = null;
+    const rawModelInput = data.model_id || data.modelName || data.model;
+    if (rawModelInput) {
+      modelId = await resolveModelId(rawModelInput, brandId, data.body_type || 'Motorcycle');
+      if (!modelId) throw new AppError('Model not found', 404);
+      const model = await Model.findByPk(modelId);
+      const modelBrandId = model ? (model.brandId || model.brand_id) : null;
+      if (model && modelBrandId && modelBrandId !== brandId) {
+        throw new AppError('Model does not belong to the selected brand', 400);
+      }
+    }
+
+    let vehicleTypeId = null;
+    const rawVtInput = data.vehicle_type_id || data.vehicleTypeName || data.vehicle_type;
+    if (rawVtInput) {
+      vehicleTypeId = await resolveVehicleTypeId(rawVtInput);
+      if (!vehicleTypeId) throw new AppError('Vehicle type not found', 404);
+    }
+
+    let normalizedTransmission = null;
+    if (data.transmission !== undefined && data.transmission !== null) {
+      const parsed = parseTransmissionList(data.transmission);
+      normalizedTransmission = parsed.length > 0 ? parsed.join(', ') : null;
+    }
+
+    const requirement = await Requirement.create({
+      target_type: 'bike',
+      user_id: userId,
+      brand_id: brandId,
+      model_id: modelId,
+      vehicle_type_id: vehicleTypeId,
+      year: data.year || null,
+      min_price: minPrice,
+      max_price: maxPrice,
+      min_km: minKm,
+      max_km: maxKm,
+      body_type: data.body_type || null,
+      transmission: normalizedTransmission,
+      color: data.color || null,
+      purchase_plan_days: purchaseDays,
+      expiry_date: expiryDate,
+      status: 'active',
+      description: data.description || null,
+    });
+
+    const dashboardService = require('./dashboardService');
+    await dashboardService.invalidateDashboardCache(userId);
+
+    const saved = await Requirement.findByPk(requirement.id, {
+      include: requirementIncludes,
+    });
+    return formatRequirement(saved);
+  }
+
+  // ── 1c. Spare Part Requirement ─────────────────────────────────────
+  if (targetType === 'spare_part') {
+    const { normalizeVehicleCategory, normalizePartType } = require('../validations/sparePartValidation');
+
+    let resolvedPartType = null;
+    const rawPartType = data.part_type ?? data.partType ?? (data.type && normalizePartType(data.type) ? data.type : null);
+    if (rawPartType !== undefined && rawPartType !== null && rawPartType !== '') {
+      resolvedPartType = normalizePartType(rawPartType);
+      if (!resolvedPartType) {
+        throw new AppError('Invalid part_type. Allowed: wheels-and-tyres, audio-and-other-accessories, other-spare-parts', 400);
+      }
+    }
+
+    const typeInput =
+      data.vehicle_type_id ||
+      data.type_id ||
+      data.vehicleTypeName ||
+      data.vehicle_type ||
+      (data.type && !normalizePartType(data.type) ? data.type : null);
+
+    let vehicleTypeId = null;
+    let derivedVcat = null;
+    if (typeInput) {
+      vehicleTypeId = await resolveVehicleTypeId(typeInput);
+      if (!vehicleTypeId) throw new AppError('Spare part vehicle category type not found', 404);
+      const vt = await CarType.findByPk(vehicleTypeId);
+      if (vt) derivedVcat = normalizeVehicleCategory(vt.slug || vt.name);
+    }
+
+    const rawVcat = data.vehicle_category || data.vehicleCategory;
+    const normalizedVcat = rawVcat ? normalizeVehicleCategory(rawVcat) : derivedVcat;
+
+    const rawBrandName = data.brand_name ?? data.brandName ?? data.brand;
+    const normalizedBrandName = rawBrandName && String(rawBrandName).trim() !== '' ? String(rawBrandName).trim() : null;
+
+    const requirement = await Requirement.create({
+      target_type: 'spare_part',
+      user_id: userId,
+      brand_id: null,
+      brand_name: normalizedBrandName,
+      model_id: null,
+      vehicle_type_id: vehicleTypeId,
+      part_type: resolvedPartType,
+      vehicle_category: normalizedVcat,
+      min_price: minPrice,
+      max_price: maxPrice,
+      body_type: data.condition ? String(data.condition).trim().toLowerCase() : (data.body_type || null),
+      purchase_plan_days: purchaseDays,
+      expiry_date: expiryDate,
+      status: 'active',
+      description: data.description || null,
+    });
+
+    const dashboardService = require('./dashboardService');
+    await dashboardService.invalidateDashboardCache(userId);
+
+    const saved = await Requirement.findByPk(requirement.id, {
+      include: requirementIncludes,
+    });
+    return formatRequirement(saved);
+  }
+
+  // ── 1d. Bicycle Requirement (ignores model_id, year, vehicle_type_id) ─
+  if (targetType === 'bicycle') {
+    const brandInput = data.brand_id || data.brandName || data.brand || data.brand_name;
+    let resolvedBrandId = null;
+    let resolvedBrandName = null;
+
+    if (brandInput) {
+      resolvedBrandId = await resolveBrandId(brandInput);
+      if (resolvedBrandId) {
+        const b = await Brand.findByPk(resolvedBrandId);
+        resolvedBrandName = b ? b.name : null;
+      } else if (data.brand_id && isUuid(data.brand_id)) {
+        throw new AppError('Bicycle brand not found', 404);
+      } else {
+        resolvedBrandName = String(brandInput).trim() || null;
+      }
+    }
+
+    const requirement = await Requirement.create({
+      target_type: 'bicycle',
+      user_id: userId,
+      brand_id: resolvedBrandId,
+      brand_name: resolvedBrandName,
+      model_id: null,
+      vehicle_type_id: null,
+      year: null,
+      min_price: minPrice,
+      max_price: maxPrice,
+      body_type: data.condition ? String(data.condition).trim().toLowerCase() : null,
       purchase_plan_days: purchaseDays,
       expiry_date: expiryDate,
       status: 'active',
@@ -271,6 +467,7 @@ exports.getMyRequirements = async (userId, filters = {}) => {
   const offset = (page - 1) * limit;
 
   const where = { user_id: userId };
+  const andConditions = [];
 
   // Status filtering with alias normalization
   if (filters.status && filters.status !== 'all') {
@@ -279,10 +476,12 @@ exports.getMyRequirements = async (userId, filters = {}) => {
       where.status = 'active';
       where.expiry_date = { [Op.gt]: new Date() };
     } else if (s === 'inactive' || s === 'expired') {
-      where[Op.or] = [
-        { status: 'expired' },
-        { status: 'active', expiry_date: { [Op.lte]: new Date() } },
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { status: 'expired' },
+          { status: 'active', expiry_date: { [Op.lte]: new Date() } },
+        ],
+      });
     } else if (s === 'bought' || s === 'sold') {
       where.status = 'bought';
     } else if (s === 'deleted') {
@@ -293,25 +492,30 @@ exports.getMyRequirements = async (userId, filters = {}) => {
   }
 
   // Target type filtering
+  const countWhere = { user_id: userId };
   const rawTargetType = filters.target_type || filters.type || filters.targetType || null;
-  if (rawTargetType && rawTargetType !== 'all') {
-    const norm = String(rawTargetType).toLowerCase();
-    if (norm === 'commercial') {
+  const normTargetType = normalizeTargetTypeFilter(rawTargetType);
+  if (normTargetType && normTargetType !== 'all') {
+    if (normTargetType === 'commercial') {
       where.target_type = 'commercial';
-    } else if (norm === 'car') {
-      where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
+      countWhere.target_type = 'commercial';
+    } else if (normTargetType === 'car') {
+      const carCond = { [Op.or]: [{ target_type: 'car' }, { target_type: null }] };
+      andConditions.push(carCond);
+      countWhere[Op.or] = carCond[Op.or];
     } else {
-      where.target_type = norm;
+      where.target_type = normTargetType;
+      countWhere.target_type = normTargetType;
     }
+  }
+
+  if (andConditions.length > 0) {
+    where[Op.and] = andConditions;
   }
 
   const [statusCounts, { count, rows }] = await Promise.all([
     Requirement.findAll({
-      where: {
-        user_id: userId,
-        ...(where.target_type ? { target_type: where.target_type } : {}),
-        ...(where[Op.or] ? { [Op.or]: where[Op.or] } : {}),
-      },
+      where: countWhere,
       attributes: ['status', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
       group: ['status'],
       raw: true,
@@ -399,10 +603,10 @@ exports.updateRequirement = async (requirementId, userId, data) => {
     const targetType = (data.target_type || requirement.target_type || 'car').toLowerCase();
     const updateData = {};
 
-    // 1. Resolve Brand
+    // 1. Resolve Brand (car/bike/commercial use Brand UUID FK; spare_part uses free-text brand_name; bicycle resolves optional Brand UUID + brand_name)
     let resolvedBrandId = requirement.brand_id;
     const brandInput = data.brand_id || data.brandName || data.brand;
-    if (brandInput) {
+    if (!['spare_part', 'bicycle'].includes(targetType) && brandInput) {
       if (isUuid(brandInput) || !isNaN(brandInput)) {
         resolvedBrandId = await resolveBrandId(brandInput, transaction);
       }
@@ -439,6 +643,120 @@ exports.updateRequirement = async (requirementId, userId, data) => {
         updateData.vehicle_type_id = vehicleTypeId;
       }
       updateData.target_type = 'commercial';
+    } else if (targetType === 'bike') {
+      const modelInput = data.model_id || data.modelName || data.model;
+      if (modelInput) {
+        const resolvedModelId = await resolveModelId(modelInput, resolvedBrandId, data.body_type || 'Motorcycle', transaction);
+        if (!resolvedModelId) throw new AppError('Model not found', 404);
+        updateData.model_id = resolvedModelId;
+      }
+      const typeInput = data.vehicle_type_id || data.vehicleTypeName || data.vehicle_type;
+      if (typeInput !== undefined) {
+        if (typeInput === '' || typeInput === null) {
+          updateData.vehicle_type_id = null;
+        } else {
+          let vehicleTypeId = null;
+          if (isUuid(typeInput)) {
+            const vt = await CarType.findByPk(typeInput, { transaction });
+            vehicleTypeId = vt ? vt.id : null;
+          } else {
+            const trimmedType = String(typeInput).trim();
+            const vt = await CarType.findOne({
+              where: {
+                [Op.or]: [
+                  { slug: trimmedType.toLowerCase() },
+                  { name: trimmedType },
+                ],
+              },
+              transaction,
+            });
+            vehicleTypeId = vt ? vt.id : null;
+          }
+          if (!vehicleTypeId) throw new AppError('Vehicle type not found', 404);
+          updateData.vehicle_type_id = vehicleTypeId;
+        }
+      }
+      updateData.target_type = 'bike';
+    } else if (targetType === 'spare_part') {
+      const { normalizeVehicleCategory, normalizePartType } = require('../validations/sparePartValidation');
+
+      const rawPartType = data.part_type !== undefined ? data.part_type : data.partType;
+      if (rawPartType !== undefined) {
+        if (rawPartType === '' || rawPartType === null) {
+          updateData.part_type = null;
+        } else {
+          const parsedPartType = normalizePartType(rawPartType);
+          if (!parsedPartType) {
+            throw new AppError('Invalid part_type. Allowed: wheels-and-tyres, audio-and-other-accessories, other-spare-parts', 400);
+          }
+          updateData.part_type = parsedPartType;
+        }
+      } else if (data.type && normalizePartType(data.type)) {
+        updateData.part_type = normalizePartType(data.type);
+      }
+
+      const typeInput =
+        data.vehicle_type_id !== undefined
+          ? data.vehicle_type_id
+          : (data.type_id !== undefined
+              ? data.type_id
+              : (data.vehicleTypeName !== undefined
+                  ? data.vehicleTypeName
+                  : (data.vehicle_type !== undefined
+                      ? data.vehicle_type
+                      : (data.type !== undefined && !normalizePartType(data.type) ? data.type : undefined))));
+      if (typeInput !== undefined) {
+        if (typeInput === '' || typeInput === null) {
+          updateData.vehicle_type_id = null;
+        } else {
+          const vehicleTypeId = await resolveVehicleTypeId(typeInput, transaction);
+          if (!vehicleTypeId) throw new AppError('Spare part vehicle category type not found', 404);
+          updateData.vehicle_type_id = vehicleTypeId;
+          if (data.vehicle_category === undefined && data.vehicleCategory === undefined) {
+            const vt = await CarType.findByPk(vehicleTypeId, { transaction });
+            if (vt) updateData.vehicle_category = normalizeVehicleCategory(vt.slug || vt.name);
+          }
+        }
+      }
+      if (data.vehicle_category !== undefined || data.vehicleCategory !== undefined) {
+        const rawVc = data.vehicle_category ?? data.vehicleCategory;
+        updateData.vehicle_category = rawVc ? normalizeVehicleCategory(rawVc) : null;
+      }
+      if (data.brand_name !== undefined || data.brandName !== undefined || data.brand !== undefined) {
+        const rawBn = data.brand_name ?? data.brandName ?? data.brand;
+        updateData.brand_name = rawBn && String(rawBn).trim() !== '' ? String(rawBn).trim() : null;
+      }
+      if (data.condition !== undefined) {
+        updateData.body_type = data.condition ? String(data.condition).trim().toLowerCase() : null;
+      }
+      updateData.target_type = 'spare_part';
+    } else if (targetType === 'bicycle') {
+      const bInput = data.brand_id !== undefined ? data.brand_id : (data.brandName ?? data.brand ?? data.brand_name);
+      if (bInput !== undefined) {
+        if (bInput === '' || bInput === null) {
+          updateData.brand_id = null;
+          updateData.brand_name = null;
+        } else {
+          const foundBrandId = await resolveBrandId(bInput, transaction);
+          if (foundBrandId) {
+            updateData.brand_id = foundBrandId;
+            const br = await Brand.findByPk(foundBrandId, { transaction });
+            updateData.brand_name = br ? br.name : null;
+          } else if (data.brand_id && isUuid(data.brand_id)) {
+            throw new AppError('Bicycle brand not found', 404);
+          } else {
+            updateData.brand_id = null;
+            updateData.brand_name = String(bInput).trim() || null;
+          }
+        }
+      }
+      if (data.condition !== undefined) {
+        updateData.body_type = data.condition ? String(data.condition).trim().toLowerCase() : null;
+      }
+      updateData.model_id = null;
+      updateData.vehicle_type_id = null;
+      updateData.year = null;
+      updateData.target_type = 'bicycle';
     } else {
       // Car target
       let resolvedModelId = requirement.model_id;
@@ -471,6 +789,7 @@ exports.updateRequirement = async (requirementId, userId, data) => {
     ];
 
     for (const field of allowedFields) {
+      if (targetType === 'bicycle' && field === 'year') continue;
       if (data[field] !== undefined) {
         if (field === 'transmission') {
           const parsed = parseTransmissionList(data.transmission);
@@ -593,11 +912,13 @@ exports.deleteRequirement = async (requirementId, userId) => {
  * Admin view: Fetch all requirements with status, user, and date range filters
  */
 exports.getAllRequirementsForAdmin = async (filters = {}) => {
-  const limit = parseInt(filters.limit) || 20;
-  const page = parseInt(filters.page) || 1;
+  const { normalizeAdminCategory, getScooterTypeIds, buildBikeCategoryScopeCondition } = require('../utils/adminCategoryHelper');
+  const limit = parseInt(filters.limit, 10) || 20;
+  const page = parseInt(filters.page, 10) || 1;
   const offset = (page - 1) * limit;
 
   const where = {};
+  const andConditions = [];
 
   if (filters.status && filters.status !== 'all') {
     const s = String(filters.status).toLowerCase();
@@ -605,10 +926,12 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
       where.status = 'active';
       where.expiry_date = { [Op.gt]: new Date() };
     } else if (s === 'inactive' || s === 'expired') {
-      where[Op.or] = [
-        { status: 'expired' },
-        { status: 'active', expiry_date: { [Op.lte]: new Date() } },
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { status: 'expired' },
+          { status: 'active', expiry_date: { [Op.lte]: new Date() } },
+        ],
+      });
     } else if (s === 'bought' || s === 'sold') {
       where.status = 'bought';
     } else if (s === 'deleted') {
@@ -618,15 +941,20 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
     }
   }
 
-  const rawTargetType = filters.target_type || filters.type || filters.targetType || null;
-  if (rawTargetType && rawTargetType !== 'all') {
-    const norm = String(rawTargetType).toLowerCase();
-    if (norm === 'commercial') {
-      where.target_type = 'commercial';
-    } else if (norm === 'car') {
-      where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
-    } else {
-      where.target_type = norm;
+  const rawCategory = filters.category || filters.target_type || filters.type || filters.targetType || null;
+  const category = normalizeAdminCategory(rawCategory);
+  if (category && category !== 'all') {
+    if (category === 'commercial' || category === 'spare_part' || category === 'bicycle') {
+      where.target_type = category;
+    } else if (category === 'car') {
+      andConditions.push({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] });
+    } else if (category === 'scooter' || category === 'bike') {
+      where.target_type = 'bike';
+      const scootyTypeIds = await getScooterTypeIds();
+      const bikeScope = buildBikeCategoryScopeCondition(category, scootyTypeIds);
+      if (bikeScope) {
+        andConditions.push(bikeScope);
+      }
     }
   }
 
@@ -639,6 +967,10 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
     where.created_at = {};
     if (filters.start_date) where.created_at[Op.gte] = new Date(filters.start_date);
     if (filters.end_date) where.created_at[Op.lte] = new Date(filters.end_date);
+  }
+
+  if (andConditions.length > 0) {
+    where[Op.and] = andConditions;
   }
 
   const { count, rows } = await Requirement.findAndCountAll({
@@ -657,7 +989,8 @@ exports.getAllRequirementsForAdmin = async (filters = {}) => {
     requirements: rows.map(formatRequirement),
     page,
     limit,
-    totalPages: Math.ceil(count / limit),
+    totalPages: Math.ceil(count / limit) || 1,
+    ...(category && category !== 'all' ? { category } : {}),
   };
 };
 
@@ -804,12 +1137,123 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
     };
   }
 
+  // ── Bike Match ─────────────────────────────────────────────────────────
+  if (targetType === 'bike') {
+    const bikeService = require('./bikeService');
+    const bikeFilters = {};
+    if (requirement.brand_id) bikeFilters.brand_id = requirement.brand_id;
+    if (requirement.model_id) bikeFilters.model_id = requirement.model_id;
+    if (requirement.vehicle_type_id) bikeFilters.vehicle_type_id = requirement.vehicle_type_id;
+    if (requirement.year) bikeFilters.min_year = requirement.year;
+    if (requirement.min_price) bikeFilters.min_price = requirement.min_price;
+    if (requirement.max_price) bikeFilters.max_price = requirement.max_price;
+    if (requirement.min_km) bikeFilters.min_km = requirement.min_km;
+    if (requirement.max_km) bikeFilters.max_km = requirement.max_km;
+
+    const result = await bikeService.getBikes(bikeFilters, page, limit, sortBy, sortOrder, userId, null);
+    return {
+      total: result.pagination.total,
+      page: result.pagination.page,
+      limit: result.pagination.limit,
+      totalPages: result.pagination.totalPages,
+      target_type: 'bike',
+      requirement: formatRequirement(requirement),
+      vehicles: result.bikes,
+      bikes: result.bikes,
+      cars: result.bikes,
+      listings: result.bikes,
+      data: result.bikes,
+    };
+  }
+
+  // ── Spare Part Match ───────────────────────────────────────────────────
+  if (targetType === 'spare_part') {
+    const sparePartService = require('./sparePartService');
+    const spFilters = {};
+    if (requirement.part_type) spFilters.part_type = requirement.part_type;
+    if (requirement.vehicle_type_id) spFilters.vehicle_type_id = requirement.vehicle_type_id;
+    if (requirement.brand_name) spFilters.brand_name = requirement.brand_name;
+    if (requirement.vehicle_category && requirement.vehicle_category !== 'all') {
+      spFilters.vehicle_category = requirement.vehicle_category;
+      spFilters.include_universal = true;
+    }
+    if (requirement.body_type && ['new', 'used'].includes(requirement.body_type.toLowerCase())) {
+      spFilters.condition = requirement.body_type.toLowerCase();
+    }
+    if (requirement.min_price) spFilters.min_price = requirement.min_price;
+    if (requirement.max_price) spFilters.max_price = requirement.max_price;
+    if (requirement.description && !queryParams.q) {
+      const cleanedWords = String(requirement.description)
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !['need', 'want', 'looking', 'for', 'the', 'and', 'with', 'used', 'new', 'any', 'buy'].includes(w));
+      if (cleanedWords.length > 0) {
+        spFilters.search = cleanedWords.slice(0, 4).join(' ');
+      }
+    }
+
+    const result = await sparePartService.getSpareParts(spFilters, page, limit, sortBy, sortOrder, userId, null);
+    return {
+      total: result.pagination.total,
+      page: result.pagination.page,
+      limit: result.pagination.limit,
+      totalPages: result.pagination.totalPages,
+      target_type: 'spare_part',
+      requirement: formatRequirement(requirement),
+      vehicles: result.spare_parts,
+      spare_parts: result.spare_parts,
+      listings: result.spare_parts,
+      data: result.spare_parts,
+    };
+  }
+
+  // ── Bicycle Match ──────────────────────────────────────────────────────
+  if (targetType === 'bicycle') {
+    const bicycleService = require('./bicycleService');
+    const bcFilters = {};
+    if (requirement.brand_id) {
+      bcFilters.brand_id = requirement.brand_id;
+    } else if (requirement.brand_name) {
+      bcFilters.brand = requirement.brand_name;
+    }
+    if (requirement.body_type && ['new', 'used'].includes(requirement.body_type.toLowerCase())) {
+      bcFilters.condition = requirement.body_type.toLowerCase();
+    }
+    if (requirement.min_price) bcFilters.min_price = requirement.min_price;
+    if (requirement.max_price) bcFilters.max_price = requirement.max_price;
+    if (requirement.description && !queryParams.q) {
+      const cleanedWords = String(requirement.description)
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !['need', 'want', 'looking', 'for', 'the', 'and', 'with', 'used', 'new', 'any', 'buy', 'bicycle', 'cycle'].includes(w));
+      if (cleanedWords.length > 0) {
+        bcFilters.search = cleanedWords.slice(0, 4).join(' ');
+      }
+    }
+
+    const result = await bicycleService.getBicycles(bcFilters, page, limit, sortBy, sortOrder, userId, null);
+    return {
+      total: result.pagination.total,
+      page: result.pagination.page,
+      limit: result.pagination.limit,
+      totalPages: result.pagination.totalPages,
+      target_type: 'bicycle',
+      requirement: formatRequirement(requirement),
+      vehicles: result.bicycles,
+      bicycles: result.bicycles,
+      listings: result.bicycles,
+      data: result.bicycles,
+    };
+  }
+
   // ── Car Match ──────────────────────────────────────────────────────────
   const carFilters = {};
 
   if (requirement.brand_id) carFilters.brands = [requirement.brand_id];
   if (requirement.model_id) carFilters.models = [requirement.model_id];
-  if (requirement.year) carFilters.year = requirement.year;
+  if (requirement.year) carFilters.min_year = requirement.year;
   if (requirement.min_price) carFilters.min_price = requirement.min_price;
   if (requirement.max_price) carFilters.max_price = requirement.max_price;
   if (requirement.min_km) carFilters.min_km = requirement.min_km;
@@ -845,4 +1289,76 @@ exports.matchCarsToRequirement = async (requirementId, userId, queryParams = {})
     listings: matchedCars,
     data: matchedCars,
   };
+};
+
+/**
+ * Checks if a newly posted Bike matches any active Buyer Requirements and creates notifications.
+ */
+exports.checkBikeRequirementMatches = async (bike) => {
+  if (!bike || (bike.status && bike.status !== 'active')) return [];
+  const activeReqs = await Requirement.findAll({
+    where: {
+      target_type: 'bike',
+      status: 'active',
+      brand_id: bike.brand_id,
+      user_id: { [Op.ne]: bike.user_id },
+      expiry_date: { [Op.gte]: new Date() },
+    },
+  });
+
+  if (!activeReqs.length) return [];
+
+  const matchedUsers = [];
+  const { Notification } = require('../models');
+  const pushNotificationService = require('./pushNotificationService');
+
+  for (const req of activeReqs) {
+    if (req.model_id && req.model_id !== bike.model_id) continue;
+    if (req.vehicle_type_id && bike.vehicle_type_id && req.vehicle_type_id !== bike.vehicle_type_id) continue;
+    if (req.vehicle_type_id && !bike.vehicle_type_id) continue;
+    if (req.min_price && Number(bike.price) < Number(req.min_price)) continue;
+    if (req.max_price && Number(bike.price) > Number(req.max_price)) continue;
+    if (req.year && bike.year < req.year) continue;
+    if (req.min_km && bike.km_driven < req.min_km) continue;
+    if (req.max_km && bike.km_driven > req.max_km) continue;
+
+    // Deduplicate notification per buyer and bike
+    const existingNotification = await Notification.findOne({
+      where: {
+        user_id: req.user_id,
+        target_type: 'bike',
+        target_id: bike.id,
+        type: 'requirement_match',
+      },
+    });
+
+    if (!existingNotification) {
+      const message = `A new bike matching your requirement (${bike.title || 'Bike'}) was listed at ₹${bike.price}.`;
+      await Notification.create({
+        user_id: req.user_id,
+        requirement_id: req.id,
+        target_type: 'bike',
+        target_id: bike.id,
+        car_id: null,
+        type: 'requirement_match',
+        message,
+      });
+
+      await pushNotificationService.sendPushToUser(
+        req.user_id,
+        'New Bike Match! 🏍️',
+        message,
+        {
+          bikeId: bike.id,
+          target_id: bike.id,
+          target_type: 'bike',
+          requirementId: req.id,
+          type: 'requirement_match',
+        }
+      ).catch(() => {});
+
+      matchedUsers.push(req.user_id);
+    }
+  }
+  return matchedUsers;
 };

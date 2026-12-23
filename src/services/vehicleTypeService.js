@@ -8,6 +8,7 @@ const redisClient = require('../config/redis');
 const { generateUniqueSlug } = require('../utils/slugify');
 const cloudinaryHelper = require('../utils/cloudinaryHelper');
 const logger = require('../utils/logger');
+const { buildCategorySlugWhere } = require('../utils/categoryResolver');
 
 const CACHE_KEY_PUBLIC_TYPES = 'types:v1:list';
 const CACHE_TTL_SECONDS = 300; // 5 minutes
@@ -118,7 +119,7 @@ exports.getAllVehicleTypes = async (options = {}) => {
   };
 
   if (categorySlug) {
-    categoryInclude.where = { slug: categorySlug.toLowerCase() };
+    categoryInclude.where = buildCategorySlugWhere(categorySlug);
   }
 
   const types = await VehicleType.findAll({
@@ -133,8 +134,8 @@ exports.getAllVehicleTypes = async (options = {}) => {
 
   const formatted = types.map((t) => formatVehicleType(t, isAdmin));
 
-  // Set cache for public active list
-  if (!includeInactive && !isAdmin && redisClient && redisClient.isOpen) {
+  // Set cache for public active list (avoid caching empty results)
+  if (formatted.length > 0 && !includeInactive && !isAdmin && redisClient && redisClient.isOpen) {
     try {
       await redisClient.setEx(cacheKey, CACHE_TTL_SECONDS, JSON.stringify(formatted));
     } catch (err) {

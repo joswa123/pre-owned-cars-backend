@@ -4,7 +4,7 @@ const modelService = require('../services/modelService');
 // controllers/modelController.js
 exports.getAllModels = async (req, res, next) => {
   try {
-    const { brandId } = req.query; // 👈 read query param
+    const brandId = req.params.brandId || req.query.brandId || req.query.brand_id || req.query.brand || null;
     const models = await modelService.getAllModels(brandId);
     res.status(200).json({ success: true, data: models });
   } catch (error) {

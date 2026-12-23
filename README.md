@@ -45,3 +45,14 @@ docker-compose up --build
 
 - **Check logs for Load Balancing**:
   Check the `node-app` logs in the terminal. You should see different Process IDs (PIDs) serving consecutive requests.
+
+---
+
+## API Documentation Guides
+
+Detailed specifications for frontend, mobile (Flutter/React Native), and admin portal developers:
+
+* 🏍️ **[Bike API Documentation](docs/BIKE_API_DOCUMENTATION.md)**: Full two-wheeler CRUD, media uploads, taxonomy, similar/recommended bikes, and lead generation.
+* 🔄 **[Polymorphic Reports & Leads API](docs/POLYMORPHIC_REPORTS_AND_LEADS_API.md)**: Polymorphic specification across Cars, Commercial Vehicles, and Bikes (Views, Wishlist, Reports, Requirements, Dealer Showrooms).
+* 🛡️ **[Admin API Integration Report](docs/ADMIN_API_INTEGRATION_REPORT.md)**: Admin moderation, category, brand, and type management.
+

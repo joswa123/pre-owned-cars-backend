@@ -1,24 +1,28 @@
 # Polymorphic API Specification: Reports & Enquiries (Leads)
 
-> **Version:** 1.1.0  
+> **Version:** 1.2.0  
 > **Target Audience:** Frontend Web & Mobile (Flutter/React/Next.js) Engineers, Admin Portal Engineers  
 > **Base URL:** `/api/v1` (with `/api` fallback aliases)  
-> **Auth:** JWT Bearer Token (`Authorization: Bearer <token>`)
+> **Auth:** JWT Bearer Token (`Authorization: Bearer <token>`)  
+> **Dedicated Documentation:** See also [Bike API Documentation](BIKE_API_DOCUMENTATION.md) for full two-wheeler specifications.
 
 ---
 
 ## 1. Overview & Architectural Principles
 
-Both the **Reports** and **Enquiries (Leads)** systems now feature full **polymorphic support** for both regular **Cars** and **Commercial Vehicles**:
+The platform's **Reports**, **Enquiries (Leads)**, **Wishlist**, **Views**, **Requirements**, and **Dealer Showroom** systems feature full **polymorphic support** across all verticals (**Cars**, **Commercial Vehicles**, **Bikes**, **Spare Parts**, and **Bicycles**):
 
 1. **Polymorphic Fields:**
-   - `target_type`: `'car'` | `'commercial'` (default: `'car'`)
-   - `target_id`: UUID of the Car or Commercial Vehicle
-   - `car_id`: Legacy UUID field retained for backward compatibility
+   - `target_type`: `'car'` | `'commercial'` | `'bike'` | `'spare_part'` | `'bicycle'` (default: `'car'`)
+   - `target_id`: UUID of the Car, Commercial Vehicle, Bike, Spare Part, or Bicycle
+   - `car_id`, `commercial_id`, `bike_id`, `spare_part_id`, `bicycle_id`: Entity-specific aliases accepted for backward compatibility
 2. **Unified & Backward-Compatible Response Contracts:**
-   - **`car` object:** Always present in the response. If the listing is a car, it contains the car data. If the listing is a commercial vehicle, it is `null`.
-   - **`commercial` / `commercialVehicle` object:** Populated with commercial vehicle attributes when `target_type === 'commercial'`.
-   - **`vehicle` object:** A unified metadata object containing common attributes (`id`, `target_type`, `name`, `brand`, `model`, `year`, `price`, `status`, `primary_image`) for simplified UI rendering.
+   - **`car` object:** Populated when `target_type === 'car'`, otherwise `null`.
+   - **`commercial` / `commercialVehicle` object:** Populated with commercial vehicle attributes when `target_type === 'commercial'`, otherwise `null`.
+   - **`bike` object:** Populated with bike attributes when `target_type === 'bike'`, otherwise `null`.
+   - **`sparePart` object:** Populated with spare part attributes when `target_type === 'spare_part'`, otherwise `null`.
+   - **`bicycle` object:** Populated with bicycle attributes when `target_type === 'bicycle'`, otherwise `null`.
+   - **`vehicle` object:** A unified metadata object containing common attributes (`id`, `target_type`, `name`, `brand`, `model`, `year`, `price`, `status`, `primary_image`) for simplified UI rendering across all screens.
 
 ---
 
@@ -616,31 +620,61 @@ Full paginated, sorted, and filtered commercial vehicle inventory for a specific
 
 ---
 
+### 5.4 Category-Wise Location & Dealer Discovery (`/api/v1/locations/dealers`)
+Discover dealers filtered by **location** (`city_id`, `district_id`, `state_id`), **search/name** (`company_name`, `name`, `search`), and **active inventory category**:
+
+- **Query Filter Mode (Existing Endpoint Enhanced):**
+  - `GET /api/v1/locations/dealers?category=bikes&city_id=<uuid>` *(aliases: `categories`, `target_type`, `type`)*
+  - `GET /api/v1/dealers?category=bikes&city_id=<uuid>`
+  - Supported values: `all` *(default)*, `cars` (`car`), `commercial`, `bikes` (`bike`), `scooters` (`scooter`, `scooty`), `spare-parts` (`spare_part`), `bicycles` (`bicycle`), or comma-separated (e.g., `?category=bikes,scooters`).
+  - Each dealer object includes `inventory_counts` (`{ cars, commercial, bikes, scooters, spare_parts, bicycles, total, category_count }`) and `active_categories` (`string[]`).
+- **Dedicated Category Path Endpoints:**
+  - `GET /api/v1/locations/dealers/categories` *(and `/api/v1/dealers/categories`)* — Returns category list with active dealer counts scoped by optional `state_id`, `district_id`, `city_id`, `company_name`/`search`.
+  - `GET /api/v1/locations/dealers/cars` *(and `/api/v1/dealers/cars`)*
+  - `GET /api/v1/locations/dealers/commercial` *(and `/api/v1/dealers/commercial`)*
+  - `GET /api/v1/locations/dealers/bikes` *(and `/api/v1/dealers/bikes`)*
+  - `GET /api/v1/locations/dealers/scooters` *(`/scooty`)* *(and `/api/v1/dealers/scooters`)*
+  - `GET /api/v1/locations/dealers/spare-parts` *(and `/api/v1/dealers/spare-parts`)*
+  - `GET /api/v1/locations/dealers/bicycles` *(and `/api/v1/dealers/bicycles`)*
+  - `GET /api/v1/locations/dealers/category/:category` *(and `/api/v1/dealers/category/:category`)*
+- **Per-Dealer Showroom Endpoints (All Categories):**
+  - `/api/v1/locations/dealers/:dealerId/{cars|commercial|bikes|scooters|spare-parts|bicycles}` *(and `/api/v1/dealers/:id/...`)*
+
+---
+
 ## 6. Summary Table of All Polymorphic Routes
 
 | Module | Route / Endpoint | Methods | Auth | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **Reports** | `/api/v1/car-reports` or `/api/v1/reports` | POST | Authenticated | Submit report for Car or Commercial Vehicle |
+| **Reports** | `/api/v1/car-reports` or `/api/v1/reports` | POST | Authenticated | Submit report for Car, Commercial Vehicle, or Bike |
 | **Reports** | `/api/v1/admin/car-reports` or `/api/v1/car-reports` | GET | Admin | Admin list reports with `target_type` & `target_id` filtering |
 | **Reports** | `/api/v1/car-reports/:id` or `/api/v1/reports/:id` | GET | Admin | Get full report details with vehicle & seller |
-| **Leads** | `/api/v1/leads` or `/api/v1/enquiries` | POST | Authenticated / Guest | Submit enquiry for Car or Commercial Vehicle |
-| **Leads** | `/api/v1/leads/summary` | GET | Seller | Aggregated metrics for both Cars and Commercial listings |
+| **Leads** | `/api/v1/leads` or `/api/v1/enquiries` | POST | Authenticated / Guest | Submit enquiry for Car, Commercial Vehicle, or Bike |
+| **Leads** | `/api/v1/leads/summary` | GET | Seller | Aggregated metrics for Cars, Commercial, and Bike listings |
 | **Leads** | `/api/v1/leads/commercial/:carId` | GET | Seller | Vehicle lead timeline for commercial vehicles |
 | **Leads** | `/api/v1/leads/vehicle/:carId` | GET | Seller | Polymorphic vehicle lead timeline |
-| **Leads** | `/api/v1/leads/seller` | GET | Seller | Seller leads inbox for all vehicle types (`?target_type=commercial\|car`) |
+| **Leads** | `/api/v1/leads/seller` | GET | Seller | Seller leads inbox for all vehicle types (`?target_type=car\|commercial\|bike`) |
 | **Views** | `/api/v1/views/commercial/:id` | GET | Seller | Distinct viewers list with masked phone numbers |
 | **Views** | `/api/v1/views/vehicle/:id` | GET | Seller | Polymorphic vehicle views list |
-| **Views** | `/api/v1/views/car/:carId` | GET | Seller | Car views list (with transparent fallback to commercial) |
+| **Views** | `/api/v1/views/car/:carId` | GET | Seller | Car views list (with transparent fallback) |
+| **Views** | `/api/v1/views/bike/:id` | GET | Seller | Distinct bike viewers list |
+| **Views** | `/api/v1/bikes/:id/view` | GET, POST | Optional | Record bike view |
 | **Views** | `/api/v1/commercial/:id/view` | GET, POST | Optional | Record commercial vehicle view |
-| **Dashboard** | `/api/v1/users/me/dashboard` | GET | Authenticated | Dashboard with `cars`, `commercial`, unified `vehicles`, `leads.by_target` |
-| **Dealer Profile** | `/api/v1/locations/dealers/:dealerId` | GET | Public | Dealer profile with `postedCars`, `postedCommercialVehicles`, `postedVehicles`, `inventory_counts` |
-| **Dealer Profile** | `/api/v1/dealers/:id` | GET | Optional | Dealer profile with `?type=car\|commercial\|all` bypass logic |
-| **Dealer Inventory** | `/api/v1/locations/dealers/:dealerId/commercial` | GET | Public | Full paginated commercial vehicle showroom for dealer |
-| **Dealer Inventory** | `/api/v1/dealers/:id/commercial` | GET | Optional | Full paginated commercial inventory with status scoping |
-| **Dealer Inventory** | `/api/v1/dealers/:id/commercial/filters` | GET | Optional | Dynamic commercial facet metadata with single-flight locking |
-| **Wishlist** | `/api/v1/wishlist` | GET, POST, DELETE | Authenticated | Add, delete, and list wishlisted cars and commercial vehicles |
+| **Bikes** | `/api/v1/bikes` | GET, POST | Public / Auth | Full CRUD, browse, search, and manage bike listings |
+| **Bikes** | `/api/v1/bikes/:id/enquire` | POST | Authenticated | Direct lead generation enquiry for bikes |
+| **Dashboard** | `/api/v1/users/me/dashboard` | GET | Authenticated | Dashboard with `cars`, `commercial`, `bikes`, unified `vehicles`, `leads.by_target` |
+| **Dealer Directory** | `/api/v1/locations/dealers` & `/api/v1/dealers` | GET | Public | Location & category-filtered dealer directory (`?category=cars\|commercial\|bikes\|scooters\|spare-parts\|bicycles`) |
+| **Dealer Categories** | `/api/v1/locations/dealers/categories` & `/locations/dealers/{category}` | GET | Public | Active category counts & category-specific dealer lists |
+| **Dealer Profile** | `/api/v1/locations/dealers/:dealerId` | GET | Public | Dealer profile with `postedCars`, `postedCommercialVehicles`, `postedBikes`, `inventory_counts` |
+| **Dealer Profile** | `/api/v1/dealers/:id` | GET | Optional | Dealer profile with `?type=car\|commercial\|bike\|all` logic |
+| **Dealer Inventory** | `/api/v1/locations/dealers/:dealerId/bikes` | GET | Public | Full paginated bike showroom for dealer |
+| **Dealer Inventory** | `/api/v1/dealers/:id/bikes` | GET | Optional | Full paginated dealer bike inventory |
+| **Wishlist** | `/api/v1/wishlist` | GET, POST, DELETE | Authenticated | Add, delete, and list wishlisted cars, commercial vehicles, and bikes |
+| **Wishlist** | `/api/v1/wishlist/bike/:bikeId` | DELETE, GET | Authenticated | Direct delete bike from wishlist / get bike wishlists |
 | **Wishlist** | `/api/v1/wishlist/commercial/:commercialId` | DELETE | Authenticated | Direct delete commercial vehicle from wishlist |
 | **Wishlist** | `/api/v1/wishlist/car/:carId` | DELETE | Authenticated | Direct delete car from wishlist |
+| **Requirements** | `/api/v1/requirements` | POST, GET | Authenticated | Create & list requirements with `target_type: 'bike'` |
+| **Requirements** | `/api/v1/requirements/:id/match-bikes` | GET | Authenticated | Auto-match bike inventory for buyer requirement |
 | **Commercial Media** | `/api/v1/commercial/:id/video` | POST | Authenticated (Owner) | Upload vehicle showcase video file to Cloudinary |
 | **Commercial Media** | `/api/v1/commercial/:id/audio` | POST | Authenticated (Owner) | Upload engine/vehicle sound audio file to Cloudinary |
 | **Commercial Discovery**| `/api/v1/commercial/:id/similar` | GET | Optional | Find similar commercial vehicles by type, brand & price |
@@ -810,11 +844,14 @@ Accepts friendly mobile form fields (`vehicleTypeName`, `brandName`, nested `pri
 
 ---
 
-### 8.5 Find Matching Vehicles (`GET /api/v1/requirements/:id/match-cars` & `/match-vehicles`)
-- **Method / Endpoint:** `GET /api/v1/requirements/:id/match-cars` or `GET /api/v1/requirements/:id/match-vehicles`
+### 8.5 Find Matching Vehicles, Spare Parts & Bicycles (`GET /api/v1/requirements/:id/match-cars`, `/match-vehicles`, `/match-bikes`, `/match-spare-parts`, `/match-bicycles`)
+- **Method / Endpoint:** `GET /api/v1/requirements/:id/match-cars`, `/match-vehicles`, `/match-bikes`, `/match-spare-parts`, or `/match-bicycles`
 - **Auth:** Required
 - **Behavior:**
   - For **Commercial Requirements (`target_type: 'commercial'`)**: Searches active `CommercialVehicle` listings where `brand_id` matches, `vehicle_type_id` matches, price is between `min_price` and `max_price`, and km driven is between `min_km` and `max_km`.
+  - For **Bike Requirements (`target_type: 'bike'`)**: Searches active `Bike` listings where `brand_id`, optional `model_id`, optional `vehicle_type_id`, price, and km match.
+  - For **Spare Part Requirements (`target_type: 'spare_part'`)**: `brand_id` is **optional**; matches on `vehicle_type_id` (part type), optional `vehicle_category` (`car`, `bike`, `scooty`, `commercial`, plus `'all'`), optional `condition` (`new` | `used`), `min_price`/`max_price`, and keywords in `title`/`description`.
+  - For **Bicycle Requirements (`target_type: 'bicycle'`)**: `model_id`, `year`, and `vehicle_type_id` are explicitly ignored/nullified; matches active `Bicycle` listings on `brand_id` / `brand_name`, optional `condition` (`new` | `used`), `min_price`/`max_price`, and keywords in `title`/`description`.
   - For **Car Requirements (`target_type: 'car'`)**: Searches active `Car` listings where `brand_id` matches, `model_id` matches, and optional body/transmission filters match.
 
 ---
@@ -829,17 +866,19 @@ When a seller posts or updates a commercial vehicle (`POST /api/v1/commercial` o
 
 ---
 
-### 8.7 Admin Requirements Directory (`GET /api/v1/admin/requirements`)
-- **Method / Endpoint:** `GET /api/v1/admin/requirements`
+### 8.7 Admin Requirements Directory (`GET /api/v1/admin/requirements` & `/requirements/:category`)
+- **Category-specific paths:** `/admin/requirements/cars`, `/admin/requirements/commercial`, `/admin/requirements/bikes`, `/admin/requirements/scooters`, `/admin/requirements/spare-parts`, `/admin/requirements/bicycles`
 - **Auth:** Required (Admin)
 - **Query Parameters:**
-  - `target_type`: `'commercial'` | `'car'` | `'all'`
+  - `category` / `target_type`: `'cars'` | `'commercial'` | `'bikes'` | `'scooters'` | `'spare-parts'` | `'bicycles'` | `'all'`
   - `status`: `'active'` | `'inactive'` | `'bought'` | `'deleted'` | `'all'`
   - `brand_id`: Filter by brand UUID
-  - `vehicle_type_id`: Filter by commercial vehicle type UUID
-  - `model_id`: Filter by car model UUID
+  - `vehicle_type_id`: Filter by vehicle type UUID
+  - `model_id`: Filter by model UUID
   - `start_date` / `end_date`: Filter by date range (ISO string)
   - `page` & `limit`: Pagination parameters
+
+*(See [ADMIN_API_INTEGRATION_REPORT.md](ADMIN_API_INTEGRATION_REPORT.md) for full category-isolated Admin Leads, Reports, Dealers, and Moderation endpoints.)*
 
 
 

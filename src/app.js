@@ -171,12 +171,23 @@ app.get('/server-id', (req, res) => {
 
 // ─── API Routes ───────────────────────────────────────────────────────────────
 app.use('/api/v1/auth', require('./routes/v1/authRoutes'));
+app.use('/api/auth', require('./routes/v1/authRoutes'));
 app.use('/api/v1/users', require('./routes/v1/userRoutes'));
 app.use('/api/v1/dealers', require('./routes/v1/dealerRoutes'));
 // Apply 60s cache for public car listings (GET only)
 app.use('/api/v1/cars', require('./routes/v1/carRoutes'));
 app.use('/api/v1/commercial', require('./routes/v1/commercialRoutes'));
 app.use('/api/commercial', require('./routes/v1/commercialRoutes'));
+app.use('/api/v1/bikes', require('./routes/v1/bikeRoutes'));
+app.use('/api/bikes', require('./routes/v1/bikeRoutes'));
+app.use('/api/v1/scooters', require('./routes/v1/scooterRoutes'));
+app.use('/api/scooters', require('./routes/v1/scooterRoutes'));
+app.use('/api/v1/scooty', require('./routes/v1/scooterRoutes'));
+app.use('/api/scooty', require('./routes/v1/scooterRoutes'));
+app.use('/api/v1/spare-parts', require('./routes/v1/sparePartRoutes'));
+app.use('/api/spare-parts', require('./routes/v1/sparePartRoutes'));
+app.use('/api/v1/bicycles', require('./routes/v1/bicycleRoutes'));
+app.use('/api/bicycles', require('./routes/v1/bicycleRoutes'));
 app.use('/api/v1/search', require('./routes/v1/searchRoutes'));
 app.use('/api/search', require('./routes/v1/searchRoutes'));
 // Apply 5m cache for location metadata

@@ -21,7 +21,8 @@ exports.createReport = catchAsync(async (req, res) => {
  * Get all car reports with filtering and pagination (Admin only)
  */
 exports.getReports = catchAsync(async (req, res) => {
-  const result = await carReportService.getReports(req.query);
+  const query = req.adminCategory ? { ...req.query, category: req.adminCategory } : req.query;
+  const result = await carReportService.getReports(query);
 
   res.status(200).json({
     status: 'success',
@@ -34,7 +35,8 @@ exports.getReports = catchAsync(async (req, res) => {
  * Get count of unread (pending) reports (Admin only)
  */
 exports.getUnreadCount = catchAsync(async (req, res) => {
-  const count = await carReportService.getUnreadCount();
+  const query = req.adminCategory ? { ...req.query, category: req.adminCategory } : req.query;
+  const count = await carReportService.getUnreadCount(query);
 
   res.status(200).json({
     status: 'success',

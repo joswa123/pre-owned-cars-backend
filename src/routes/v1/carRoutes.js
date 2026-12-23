@@ -123,6 +123,11 @@ router.post('/:id/video', protect, uploadVideo, carController.uploadCarVideo);
 
 // ─── Public Routes ──────────────────────────────────────────
 const { optionalAuth } = require('../../middlewares/auth');
+router.get('/brands', cacheMiddleware(60, { ignoreAuth: true }), carController.getCarBrands);
+router.get('/brands/:brandId/models', cacheMiddleware(60, { ignoreAuth: true }), carController.getCarModelsByBrand);
+router.get('/brands/:brandId/list', optionalAuth, cacheMiddleware(60), carController.getCarsByBrand);
+router.get('/brands/:brandId/cars', optionalAuth, cacheMiddleware(60), carController.getCarsByBrand);
+router.get('/brands/:brandId', optionalAuth, cacheMiddleware(60), carController.getCarsByBrand);
 router.get('/', optionalAuth, cacheMiddleware(60), carController.getCars);
 router.get('/stats/board-types', cacheMiddleware(60, { ignoreAuth: true }), carController.getBoardTypeStats); // must be BEFORE /:id
 router.get('/featured', optionalAuth, cacheMiddleware(600), carController.getFeaturedCars); // must be BEFORE /:id

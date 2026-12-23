@@ -70,7 +70,7 @@ exports.getCars = catchAsync(async (req, res) => {
   }
 
   // Parse arrays
-  const arrayFields = ['brands', 'models', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
+  const arrayFields = ['brands', 'brand_ids', 'brandIds', 'models', 'model_ids', 'modelIds', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
   arrayFields.forEach(field => {
     if (filters[field] && typeof filters[field] === 'string') {
       filters[field] = filters[field].split(',').map(item => item.trim()).filter(Boolean);
@@ -138,7 +138,7 @@ exports.getUserCars = catchAsync(async (req, res) => {
   }
 
   // Parse arrays
-  const arrayFields = ['brands', 'models', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
+  const arrayFields = ['brands', 'brand_ids', 'brandIds', 'models', 'model_ids', 'modelIds', 'fuel_types', 'body_types', 'ownerships', 'transmissions', 'colors', 'variants', 'states', 'districts', 'cities'];
   arrayFields.forEach(field => {
     if (cleanedQuery[field] && typeof cleanedQuery[field] === 'string') {
       cleanedQuery[field] = cleanedQuery[field].split(',').map(item => item.trim()).filter(Boolean);
@@ -180,7 +180,7 @@ exports.updateCar = catchAsync(async (req, res) => {
   const updateData = req.body;
   const files = req.files;
 
-  const car = await carService.updateCar(id, userId, updateData, files);
+  const car = await carService.updateCar(id, userId, updateData, files, req.user.role);
 
   const { clearCache } = require('../middlewares/cacheMiddleware');
   clearCache('/api/v1/cars');
@@ -253,7 +253,7 @@ exports.deleteCar = catchAsync(async (req, res) => {
   const { id } = req.params;
   const userId = req.user.id;
 
-  await carService.deleteCar(id, userId);
+  await carService.deleteCar(id, userId, req.user.role);
 
   const { clearCache } = require('../middlewares/cacheMiddleware');
   clearCache('/api/v1/cars');
@@ -383,5 +383,61 @@ exports.getSimilarRecommended = catchAsync(async (req, res) => {
   res.status(200).json({
     status: 'success',
     data: result
+  });
+});
+
+/**
+ * Get Car Brands with Active Car Counts (mirrors /bicycles/brands)
+ */
+exports.getCarBrands = catchAsync(async (req, res) => {
+  const brands = await carService.getCarBrandsWithCounts(req.query || {});
+  res.status(200).json({
+    status: 'success',
+    count: brands.length,
+    data: brands,
+  });
+});
+
+/**
+ * Get Car Models for a Brand with Active Car Counts
+ */
+exports.getCarModelsByBrand = catchAsync(async (req, res) => {
+  const result = await carService.getCarModelsByBrand(req.params.brandId, req.query || {});
+  res.status(200).json({
+    status: 'success',
+    data: result.models,
+    models: result.models,
+    brand: result.brand,
+  });
+});
+
+/**
+ * Get Active Cars for a Specific Brand (mirrors /bicycles/brands/:brandId)
+ */
+exports.getCarsByBrand = catchAsync(async (req, res) => {
+  const {
+    page = 1,
+    limit = 20,
+    sortBy = 'created_at',
+    sort_by,
+    sortOrder = 'DESC',
+    sort_order,
+    ...filters
+  } = req.query || {};
+
+  const result = await carService.getCarsByBrand(
+    req.params.brandId,
+    filters,
+    Number(page),
+    Number(limit),
+    sort_by || sortBy || 'created_at',
+    sort_order || sortOrder || 'DESC',
+    req.user?.id || null,
+    req.user?.role || null
+  );
+
+  res.status(200).json({
+    status: 'success',
+    data: result,
   });
 });

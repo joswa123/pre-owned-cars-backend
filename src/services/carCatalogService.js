@@ -1,9 +1,10 @@
-const { Brand, Model, Variant } = require('../models');
+const { Brand, Model, Variant, Category } = require('../models');
 const { Op, fn, col } = require('sequelize');
 const { AppError } = require('../utils/errorHandler');
 const sequelize = require('../config/database');
 const externalCatalogApi = require('./externalCatalogApi');
 const redisClient = require('../config/redis');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 // Cache helper using Redis
 const getCache = async (key) => {
@@ -118,7 +119,7 @@ const findBrandByIdentifier = async (brandId) => {
  * Get models for a specific brand (cached 15 mins)
  */
 exports.getModelsByBrand = async (brandId) => {
-  const cacheKey = `catalog:brand:${brandId}:models:v4`;
+  const cacheKey = `catalog:brand:${brandId}:models:v5`;
   const cached = await getCache(cacheKey);
   if (cached) return cached;
 
@@ -151,16 +152,30 @@ exports.getModelsByBrand = async (brandId) => {
         FROM cars AS car
         WHERE car.model_id = Model.id
         AND car.status = 'active'
+        AND car.deleted_at IS NULL
       )`),
       'car_count',
     ],
   ];
 
+  const nonCarCats = await Promise.all([
+    findCategoryBySlug('bike', { attributes: ['id'] }),
+    findCategoryBySlug('scooty', { attributes: ['id'] }),
+    findCategoryBySlug('bicycles', { attributes: ['id'] }),
+    findCategoryBySlug('spare-parts', { attributes: ['id'] }),
+    findCategoryBySlug('commercial', { attributes: ['id'] }),
+  ]);
+  const excludedCatIds = nonCarCats.filter(Boolean).map((c) => c.id);
+  const modelWhere = {
+    brandId: brand.id,
+    is_active: { [Op.ne]: false },
+  };
+  if (excludedCatIds.length > 0) {
+    modelWhere[Op.or] = [{ category_id: null }, { category_id: { [Op.notIn]: excludedCatIds } }];
+  }
+
   let models = await Model.findAll({
-    where: {
-      brandId: brand.id,
-      is_active: { [Op.ne]: false },
-    },
+    where: modelWhere,
     attributes: modelAttributes,
     order: [['name', 'ASC']],
   });
@@ -171,10 +186,7 @@ exports.getModelsByBrand = async (brandId) => {
     if (externalData && externalData.length > 0) {
       await exports.syncCatalogData(externalData);
       models = await Model.findAll({
-        where: {
-          brandId: brand.id,
-          is_active: { [Op.ne]: false },
-        },
+        where: modelWhere,
         attributes: modelAttributes,
         order: [['name', 'ASC']],
       });
@@ -183,9 +195,12 @@ exports.getModelsByBrand = async (brandId) => {
 
   const formattedModels = models.map((m) => {
     const json = m.toJSON();
+    const countVal = parseInt(json.car_count || 0, 10);
     return {
       ...json,
-      car_count: parseInt(json.car_count || 0, 10),
+      car_count: countVal,
+      count: countVal,
+      vehicles_count: countVal,
     };
   });
 
@@ -239,7 +254,18 @@ exports.getVariantsByModel = async (modelId) => {
   const cached = await getCache(cacheKey);
   if (cached) return cached;
 
-  const model = await findModelByIdentifier(modelId);
+  let model = await findModelByIdentifier(modelId);
+  if (!model && /^\d+$/.test(String(modelId || '').trim())) {
+    try {
+      const { resolveModelId } = require('../utils/idResolver');
+      const resolvedId = await resolveModelId(String(modelId).trim());
+      if (resolvedId) {
+        model = await Model.findOne({
+          where: { id: resolvedId, is_active: { [Op.ne]: false } },
+        });
+      }
+    } catch (e) {}
+  }
   if (!model) throw new AppError('Model not found.', 404);
 
   let variants = await Variant.findAll({

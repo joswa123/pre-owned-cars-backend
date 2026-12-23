@@ -33,6 +33,7 @@ const {
   BOARD_TYPE_MAP,
   INSURANCE_TYPE_MAP,
 } = require('../validations/commercialValidation');
+const { findCategoryBySlug } = require('../utils/categoryResolver');
 
 const clearCache = async (key) => {
   try {
@@ -782,8 +783,9 @@ const buildCommercialFiltersWhere = async (rawFilters = {}) => {
     }
   }
 
-  const includeExpired = rawFilters.include_expired === true || rawFilters.include_expired === 'true';
-  if (!includeExpired) {
+  // Only apply the 90-day created_at cutoff when the caller explicitly requests include_expired=false
+  const explicitExcludeExpired = rawFilters.include_expired === false || rawFilters.include_expired === 'false';
+  if (explicitExcludeExpired) {
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
     if (!minCreatedAt || ninetyDaysAgo > minCreatedAt) {
@@ -2044,10 +2046,7 @@ exports.getCommercialVehicleTypesWithCounts = async (options = {}) => {
   }
 
   // 1. Find Commercial Category
-  const commCat = await Category.findOne({
-    where: { slug: 'commercial' },
-    attributes: ['id'],
-  });
+  const commCat = await findCategoryBySlug('commercial', { attributes: ['id'] });
 
   if (!commCat) {
     return [];
@@ -2206,10 +2205,7 @@ exports.getCommercialBrandsWithCounts = async (options = {}) => {
   }
 
   // 1. Find Commercial Category ID
-  const commCat = await Category.findOne({
-    where: { slug: 'commercial' },
-    attributes: ['id'],
-  });
+  const commCat = await findCategoryBySlug('commercial', { attributes: ['id'] });
 
   if (!commCat) {
     return [];

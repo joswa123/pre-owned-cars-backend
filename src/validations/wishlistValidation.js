@@ -20,25 +20,31 @@ const wishlistWriteSchema = Joi.object({
   vehicleId: uuidString.optional(),
   commercial_id: uuidString.optional(),
   commercialId: uuidString.optional(),
+  bike_id: uuidString.optional(),
+  bikeId: uuidString.optional(),
+  spare_part_id: uuidString.optional(),
+  sparePartId: uuidString.optional(),
+  bicycle_id: uuidString.optional(),
+  bicycleId: uuidString.optional(),
   id: uuidString.optional(),
   target_type: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial')
+    .valid('car', 'commercial', 'bike', 'spare_part', 'bicycle')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part, bicycle',
     }),
   targetType: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial')
+    .valid('car', 'commercial', 'bike', 'spare_part', 'bicycle')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part, bicycle',
     }),
 })
-  .or('target_id', 'targetId', 'car_id', 'carId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'id')
+  .or('target_id', 'targetId', 'car_id', 'carId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'bike_id', 'bikeId', 'spare_part_id', 'sparePartId', 'bicycle_id', 'bicycleId', 'id')
   .unknown(true)
   .messages({
     'object.missing': 'Either target_id or car_id is required',
@@ -52,11 +58,11 @@ const wishlistQuerySchema = Joi.object({
   target_type: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial', 'all')
+    .valid('car', 'commercial', 'bike', 'spare_part', 'bicycle', 'all')
     .optional()
     .default('car')
     .messages({
-      'any.only': 'target_type must be one of: car, commercial, all',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part, bicycle, all',
     }),
 }).unknown(true);
 
@@ -74,24 +80,30 @@ const wishlistDeleteSchema = Joi.object({
   vehicleId: uuidString.optional(),
   commercial_id: uuidString.optional(),
   commercialId: uuidString.optional(),
+  bike_id: uuidString.optional(),
+  bikeId: uuidString.optional(),
+  spare_part_id: uuidString.optional(),
+  sparePartId: uuidString.optional(),
+  bicycle_id: uuidString.optional(),
+  bicycleId: uuidString.optional(),
   target_type: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial')
+    .valid('car', 'commercial', 'bike', 'spare_part', 'bicycle')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part, bicycle',
     }),
   targetType: Joi.string()
     .trim()
     .lowercase()
-    .valid('car', 'commercial')
+    .valid('car', 'commercial', 'bike', 'spare_part', 'bicycle')
     .optional()
     .messages({
-      'any.only': 'target_type must be one of: car, commercial',
+      'any.only': 'target_type must be one of: car, commercial, bike, spare_part, bicycle',
     }),
 })
-  .or('id', 'carId', 'car_id', 'target_id', 'targetId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId')
+  .or('id', 'carId', 'car_id', 'target_id', 'targetId', 'vehicle_id', 'vehicleId', 'commercial_id', 'commercialId', 'bike_id', 'bikeId', 'spare_part_id', 'sparePartId', 'bicycle_id', 'bicycleId')
   .unknown(true)
   .messages({
     'object.missing': 'Either target_id or car_id is required',

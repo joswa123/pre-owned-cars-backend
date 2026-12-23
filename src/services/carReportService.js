@@ -4,6 +4,12 @@ const {
   Car,
   CommercialVehicle,
   CommercialVehicleImage,
+  Bike,
+  BikeImage,
+  SparePart,
+  SparePartImage,
+  Bicycle,
+  BicycleImage,
   CarType,
   User,
   Brand,
@@ -14,6 +20,7 @@ const {
 const { Op } = require('sequelize');
 const { AppError } = require('../utils/errorHandler');
 const { resolveTarget } = require('../utils/targetResolver');
+const { normalizeAdminCategory, getScooterTypeIds, buildBikeCategoryScopeCondition } = require('../utils/adminCategoryHelper');
 
 const carInclude = {
   model: Car,
@@ -36,6 +43,41 @@ const commercialInclude = {
     { model: Brand, as: 'brand', attributes: ['id', 'name'] },
     { model: CarType, as: 'vehicleType', attributes: ['id', 'name'] },
     { model: CommercialVehicleImage, as: 'images', attributes: ['id', 'image_url', 'is_primary'] },
+  ],
+};
+
+const bikeInclude = {
+  model: Bike,
+  as: 'bike',
+  attributes: ['id', 'title', 'year', 'price', 'status', 'brand_id', 'model_id', 'vehicle_type_id', 'views_count'],
+  required: false,
+  include: [
+    { model: Brand, as: 'brand', attributes: ['id', 'name'] },
+    { model: Model, as: 'bikeModel', attributes: ['id', 'name'] },
+    { model: BikeImage, as: 'images', attributes: ['id', 'image_url', 'is_primary'] },
+  ],
+};
+
+const sparePartInclude = {
+  model: SparePart,
+  as: 'sparePart',
+  attributes: ['id', 'title', 'price', 'status', 'vehicle_type_id', 'vehicle_category', 'brand_name', 'condition', 'views_count'],
+  required: false,
+  include: [
+    { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+    { model: SparePartImage, as: 'images', attributes: ['id', 'image_url', 'is_primary'] },
+  ],
+};
+
+const bicycleInclude = {
+  model: Bicycle,
+  as: 'bicycle',
+  attributes: ['id', 'title', 'price', 'status', 'brand_id', 'brand_name', 'vehicle_type_id', 'condition', 'views_count'],
+  required: false,
+  include: [
+    { model: Brand, as: 'brand', attributes: ['id', 'name', 'slug'] },
+    { model: CarType, as: 'vehicleType', attributes: ['id', 'name', 'slug'] },
+    { model: BicycleImage, as: 'images', attributes: ['id', 'image_url', 'is_primary'] },
   ],
 };
 
@@ -67,6 +109,24 @@ exports.createReport = async (reporterUser, data) => {
       throw new AppError('Commercial vehicle listing not found.', 404);
     }
     dealerId = commercial.user_id;
+  } else if (targetType === 'bike') {
+    const bike = await resolveTarget('bike', targetId);
+    if (!bike) {
+      throw new AppError('Bike listing not found.', 404);
+    }
+    dealerId = bike.user_id;
+  } else if (targetType === 'spare_part') {
+    const sparePart = await resolveTarget('spare_part', targetId);
+    if (!sparePart) {
+      throw new AppError('Spare part listing not found.', 404);
+    }
+    dealerId = sparePart.user_id;
+  } else if (targetType === 'bicycle') {
+    const bicycle = await resolveTarget('bicycle', targetId);
+    if (!bicycle) {
+      throw new AppError('Bicycle listing not found.', 404);
+    }
+    dealerId = bicycle.user_id;
   } else {
     car = await Car.findByPk(targetId);
     if (!car) {
@@ -105,6 +165,9 @@ exports.createReport = async (reporterUser, data) => {
     include: [
       carInclude,
       commercialInclude,
+      bikeInclude,
+      sparePartInclude,
+      bicycleInclude,
       {
         model: User,
         as: 'dealer',
@@ -123,46 +186,76 @@ exports.getReports = async (query = {}) => {
   const offset = (page - 1) * limit;
 
   const where = {};
+  const andConditions = [];
   if (query.status) where.status = query.status;
-  if (query.target_type) {
-    where.target_type = query.target_type.toLowerCase();
+
+  const category = normalizeAdminCategory(query.category || query.target_type);
+  let activeBikeInclude = bikeInclude;
+
+  if (category && category !== 'all') {
+    if (category === 'car') {
+      andConditions.push({ [Op.or]: [{ target_type: 'car' }, { target_type: null }] });
+    } else if (category === 'commercial' || category === 'spare_part' || category === 'bicycle') {
+      where.target_type = category;
+    } else if (category === 'bike' || category === 'scooter') {
+      where.target_type = 'bike';
+      const scootyTypeIds = await getScooterTypeIds();
+      const bikeScope = buildBikeCategoryScopeCondition(category, scootyTypeIds);
+      if (bikeScope) {
+        activeBikeInclude = { ...bikeInclude, where: bikeScope, required: true };
+      }
+    }
+  } else if (query.target_type && query.target_type !== 'all') {
+    where.target_type = String(query.target_type).toLowerCase();
   }
+
   if (query.car_id || query.target_id) {
     const searchIds = [query.car_id, query.target_id].filter(Boolean);
     if (searchIds.length === 1) {
-      where[Op.or] = [
-        { car_id: searchIds[0] },
-        { target_id: searchIds[0] },
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { car_id: searchIds[0] },
+          { target_id: searchIds[0] },
+        ],
+      });
     } else {
-      where[Op.or] = [
-        { car_id: { [Op.in]: searchIds } },
-        { target_id: { [Op.in]: searchIds } },
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { car_id: { [Op.in]: searchIds } },
+          { target_id: { [Op.in]: searchIds } },
+        ],
+      });
     }
   }
   if (query.dealer_id) where.dealer_id = query.dealer_id;
   if (query.reason) where.reason = query.reason;
+  if (andConditions.length > 0) where[Op.and] = andConditions;
 
   const sortOrder = (query.sortOrder || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
   const sortBy = ['created_at', 'updated_at', 'status'].includes(query.sortBy) ? query.sortBy : 'created_at';
 
+  const includes = [
+    ...(category === 'car' || !category || category === 'all' ? [carInclude] : []),
+    ...(category === 'commercial' || !category || category === 'all' ? [commercialInclude] : []),
+    ...(category === 'bike' || category === 'scooter' || !category || category === 'all' ? [activeBikeInclude] : []),
+    ...(category === 'spare_part' || !category || category === 'all' ? [sparePartInclude] : []),
+    ...(category === 'bicycle' || !category || category === 'all' ? [bicycleInclude] : []),
+    {
+      model: User,
+      as: 'dealer',
+      attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city'],
+    },
+    {
+      model: User,
+      as: 'reporter',
+      attributes: ['id', 'full_name', 'phone', 'email'],
+    },
+  ];
+
   const { count, rows } = await CarReport.findAndCountAll({
     where,
-    include: [
-      carInclude,
-      commercialInclude,
-      {
-        model: User,
-        as: 'dealer',
-        attributes: ['id', 'full_name', 'phone', 'email', 'role', 'city'],
-      },
-      {
-        model: User,
-        as: 'reporter',
-        attributes: ['id', 'full_name', 'phone', 'email'],
-      },
-    ],
+    include: includes,
+    distinct: true,
     order: [[sortBy, sortOrder]],
     limit,
     offset,
@@ -170,6 +263,7 @@ exports.getReports = async (query = {}) => {
 
   return {
     reports: rows,
+    ...(category && category !== 'all' ? { category } : {}),
     pagination: {
       total: count,
       page,
@@ -180,13 +274,31 @@ exports.getReports = async (query = {}) => {
 };
 
 /**
- * Get count of unread (pending) reports
+ * Get count of unread (pending) reports (optionally scoped by category)
  */
-exports.getUnreadCount = async () => {
-  const count = await CarReport.count({
-    where: { status: 'pending' },
-  });
-  return count;
+exports.getUnreadCount = async (query = {}) => {
+  const category = normalizeAdminCategory(query.category || query.target_type);
+  const where = { status: 'pending' };
+
+  if (category && category !== 'all') {
+    if (category === 'car') {
+      where[Op.or] = [{ target_type: 'car' }, { target_type: null }];
+    } else if (category === 'commercial' || category === 'spare_part' || category === 'bicycle') {
+      where.target_type = category;
+    } else if (category === 'bike' || category === 'scooter') {
+      where.target_type = 'bike';
+      const scootyTypeIds = await getScooterTypeIds();
+      const bikeScope = buildBikeCategoryScopeCondition(category, scootyTypeIds);
+      if (bikeScope) {
+        return await CarReport.count({
+          where,
+          include: [{ model: Bike, as: 'bike', where: bikeScope, required: true, attributes: [] }],
+        });
+      }
+    }
+  }
+
+  return await CarReport.count({ where });
 };
 
 /**
@@ -197,6 +309,9 @@ exports.getReportById = async (reportId) => {
     include: [
       carInclude,
       commercialInclude,
+      bikeInclude,
+      sparePartInclude,
+      bicycleInclude,
       {
         model: User,
         as: 'dealer',

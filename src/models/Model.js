@@ -25,6 +25,15 @@ const Model = sequelize.define('Model', {
     },
     onDelete: 'CASCADE',
   },
+  category_id: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'categories',
+      key: 'id',
+    },
+    onDelete: 'SET NULL',
+  },
   body_type: {
     type: DataTypes.STRING(50),
     allowNull: true,
@@ -47,6 +56,11 @@ const Model = sequelize.define('Model', {
     defaultValue: true,
     allowNull: false,
     comment: 'Soft deletion / active status flag',
+  },
+  external_id: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    unique: true,
   },
 
 }, {
