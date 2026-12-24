@@ -1,3 +1,4 @@
+const path = require('path');
 const { Sequelize } = require('sequelize');
 require('dotenv').config();
 
@@ -49,6 +50,7 @@ const sequelize = new Sequelize(
     host: process.env.DB_HOST,
     port: parseInt(process.env.DB_PORT) || 3306,
     dialect: 'mysql',
+    dialectModulePath: path.resolve(__dirname, 'mysql2Compat'),
     logging: process.env.NODE_ENV === 'development'
       ? (msg) => console.log('[Sequelize]', msg)
       : false,
@@ -94,8 +96,9 @@ if (sequelize.connectionManager) {
 
     // If protocol already ended or has fatal error, destroy the raw socket immediately without sending QUIT packet
     if (
-      connection._protocol &&
-      (connection._protocol._ended || connection._protocol._fatalError)
+      connection._closing ||
+      (connection._protocol &&
+        (connection._protocol._ended || connection._protocol._fatalError))
     ) {
       try {
         if (typeof connection.destroy === 'function') connection.destroy();
@@ -126,9 +129,10 @@ if (sequelize.connectionManager) {
   cm.validate = function (connection) {
     if (!connection) return false;
     if (['disconnected', 'protocol_error'].indexOf(connection.state) !== -1) return false;
-    if (connection._fatalError) return false;
+    if (connection._closing || connection._fatalError) return false;
     if (connection._protocol && (connection._protocol._fatalError || connection._protocol._ended)) return false;
     if (connection._socket && (connection._socket.destroyed || !connection._socket.writable)) return false;
+    if (connection.stream && (connection.stream.destroyed || !connection.stream.writable)) return false;
     return true;
   };
 }
