@@ -46,6 +46,7 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
       'http://127.0.0.1:5173',
       'https://autodeal4u.com',
       'https://www.autodeal4u.com',
+      'https://api.autodeal4u.com',
       'http://autodeal4u.com',
     ];
 
