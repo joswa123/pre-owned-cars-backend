@@ -1,4 +1,6 @@
 require('dotenv').config();
+const path = require('path');
+const mysql2CompatPath = path.resolve(__dirname, '../src/config/mysql2Compat');
 
 module.exports = {
   development: {
@@ -8,6 +10,7 @@ module.exports = {
     host: process.env.DB_HOST || '127.0.0.1',
     port: parseInt(process.env.DB_PORT) || 3306,
     dialect: process.env.DB_DIALECT || 'mysql',
+    dialectModulePath: mysql2CompatPath,
     dialectOptions: process.env.DB_SSL === 'true' ? {
       ssl: {
         require: true,
@@ -22,6 +25,7 @@ module.exports = {
     host: process.env.DB_HOST || '127.0.0.1',
     port: parseInt(process.env.DB_PORT) || 3306,
     dialect: process.env.DB_DIALECT || 'mysql',
+    dialectModulePath: mysql2CompatPath,
     logging: false,
   },
   production: {
@@ -31,6 +35,7 @@ module.exports = {
     host: process.env.DB_HOST,
     port: parseInt(process.env.DB_PORT) || 3306,
     dialect: process.env.DB_DIALECT || 'mysql',
+    dialectModulePath: mysql2CompatPath,
     dialectOptions: process.env.DB_SSL === 'true' ? {
       ssl: {
         require: true,
