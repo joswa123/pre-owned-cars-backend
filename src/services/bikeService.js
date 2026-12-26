@@ -739,7 +739,10 @@ exports.getBikes = async (filters = {}, page = 1, limit = 20, sortBy = 'created_
 
   const where = {};
   const statusFilter = filters.status ? String(filters.status).toLowerCase() : 'active';
-  if (statusFilter !== 'all') {
+  if (statusFilter === 'pending') {
+    where.approved_at = null;
+    where.status = { [Op.ne]: 'deleted' };
+  } else if (statusFilter !== 'all') {
     where.status = statusFilter;
   } else {
     where.status = { [Op.ne]: 'deleted' };

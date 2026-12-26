@@ -294,7 +294,7 @@ const queryBikeSchema = Joi.object({
   q: Joi.string().allow('', null).optional(),
   search: Joi.string().allow('', null).optional(),
 
-  status: Joi.string().valid(...STATUS_TYPES_IN, 'all').allow('', null).optional(),
+  status: Joi.string().valid(...STATUS_TYPES_IN, 'pending', 'all').allow('', null).optional(),
   posted_by_type: Joi.string().valid('dealer', 'customer', 'all').allow('', null).optional(),
   posted_within_days: Joi.number().integer().min(1).max(1000).allow('', null).optional(),
 

@@ -1241,17 +1241,28 @@ exports.getDealerCars = async (
     }
   }
 
-  // Search filter
-  // Minimum term length is 3 characters due to MySQL InnoDB FULLTEXT index configuration.
-  // Terms under 3 characters fall back to prefix matching on number_plate.
+  // Search filter across number_plate, color, description, brand name, and model name.
+  // Uses parameterized LIKE / EXISTS clauses because `cars` has no FULLTEXT index.
   if (filters.search && typeof filters.search === 'string') {
     const cleanSearch = filters.search.trim();
-    if (cleanSearch.length >= 3) {
-      where[Op.and] = Sequelize.literal(
-        `MATCH(Car.description, Car.number_plate) AGAINST(${sequelize.escape(cleanSearch + '*')} IN BOOLEAN MODE)`
-      );
-    } else if (cleanSearch.length > 0) {
-      where.number_plate = { [Op.like]: `${cleanSearch}%` };
+    if (cleanSearch.length > 0) {
+      const likePattern = `%${cleanSearch}%`;
+      const escapedLike = sequelize.escape(likePattern);
+      const searchCond = {
+        [Op.or]: [
+          { number_plate: { [Op.like]: likePattern } },
+          { color: { [Op.like]: likePattern } },
+          { description: { [Op.like]: likePattern } },
+          Sequelize.literal(`EXISTS (SELECT 1 FROM brands WHERE brands.id = Car.brand_id AND brands.name LIKE ${escapedLike})`),
+          Sequelize.literal(`EXISTS (SELECT 1 FROM models WHERE models.id = Car.model_id AND models.name LIKE ${escapedLike})`),
+        ],
+      };
+      if (!where[Op.and]) {
+        where[Op.and] = [];
+      } else if (!Array.isArray(where[Op.and])) {
+        where[Op.and] = [where[Op.and]];
+      }
+      where[Op.and].push(searchCond);
     }
   }
 

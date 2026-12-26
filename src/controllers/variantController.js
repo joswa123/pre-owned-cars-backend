@@ -4,7 +4,7 @@ const { AppError } = require('../utils/errorHandler');
 
 // --- Public GET (no auth) ---
 exports.getAllVariants = catchAsync(async (req, res) => {
-  const { modelId } = req.query;
+  const modelId = req.query.modelId || req.query.model_id || req.query.model || req.params.modelId || req.params.id;
   const variants = await variantService.getAllVariants(modelId);
   res.status(200).json({ success: true, data: variants });
 });

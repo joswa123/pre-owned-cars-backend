@@ -1,4 +1,5 @@
 const modelService = require('../services/modelService');
+const variantService = require('../services/variantService');
 
 // --- Public GET (no auth) ---
 // controllers/modelController.js
@@ -17,6 +18,16 @@ exports.getModel = async (req, res, next) => {
     const { id } = req.params;
     const model = await modelService.getModelById(id);
     res.status(200).json({ success: true, data: model });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.getModelVariants = async (req, res, next) => {
+  try {
+    const modelId = req.params.id || req.params.modelId;
+    const variants = await variantService.getAllVariants(modelId);
+    res.status(200).json({ success: true, data: variants });
   } catch (error) {
     next(error);
   }

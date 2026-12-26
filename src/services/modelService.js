@@ -1,4 +1,4 @@
-const { Model, Brand } = require('../models');
+const { Model, Brand, Variant } = require('../models');
 const { AppError } = require('../utils/errorHandler');
 const sequelize= require('../config/database')
 // services/modelService.js
@@ -103,17 +103,27 @@ exports.getModelById = async (id) => {
         'car_count',
       ],
     ],
-    include: [{ 
-      model: Brand, 
-      as: 'brand', 
-      attributes: ['id', 'name', 'external_id', 'logo'] 
-    }],
+    include: [
+      {
+        model: Brand,
+        as: 'brand',
+        attributes: ['id', 'name', 'external_id', 'logo'],
+      },
+      {
+        model: Variant,
+        attributes: ['id', 'model_id', 'name', 'fuel_type', 'transmission', 'engine_cc', 'price', 'is_active', 'external_id'],
+        separate: true,
+        order: [['name', 'ASC']],
+      },
+    ],
   });
   if (!model) throw new AppError('Model not found', 404);
   const json = model.toJSON();
-  const cnt = parseInt(json.car_count || 0, 10);
+  const { Variants, ...restJson } = json;
+  const cnt = parseInt(restJson.car_count || 0, 10);
   return {
-    ...json,
+    ...restJson,
+    variants: Array.isArray(Variants) ? Variants : [],
     car_count: cnt,
     count: cnt,
     vehicles_count: cnt,

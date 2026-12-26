@@ -92,9 +92,36 @@ app.use(
 );
 
 // ─── Rate Limiting ────────────────────────────────────────────────────────────
+const PUBLIC_CATALOG_PREFIXES = [
+  '/v1/catalog',
+  '/v1/brands',
+  '/brands',
+  '/v1/models',
+  '/v1/variants',
+  '/v1/types',
+  '/types',
+  '/v1/car-types',
+  '/car-types',
+  '/v1/categories',
+  '/categories',
+  '/v1/fuel-types',
+  '/v1/transmissions',
+  '/v1/highlights',
+  '/v1/car-highlights',
+  '/highlights',
+  '/car-highlights',
+  '/v1/locations',
+  '/v1/banners',
+  '/v1/report-reasons',
+  '/report-reasons',
+];
+
 const limiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
-  max: parseInt(process.env.RATE_LIMIT_MAX) || 300,
+  max: parseInt(process.env.RATE_LIMIT_MAX) || 1000,
+  skip: (req) =>
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    PUBLIC_CATALOG_PREFIXES.some((prefix) => req.path.startsWith(prefix)),
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -198,6 +225,8 @@ app.use('/api/v1/fuel-types', cacheMiddleware(300, { ignoreAuth: true }), requir
 app.use('/api/v1/transmissions', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/transmissionRoutes'));
 app.use('/api/v1/models', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/modelRoutes'));
 app.use('/api/v1/variants', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/variantRoutes'));
+app.use('/api/v1/brands', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/brandRoutes'));
+app.use('/api/brands', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/brandRoutes'));
 app.use('/api/v1/car-types', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/carTypeRoutes'));
 app.use('/api/car-types', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/carTypeRoutes'));
 app.use('/api/v1/categories', cacheMiddleware(300, { ignoreAuth: true }), require('./routes/v1/categoryRoutes'));
